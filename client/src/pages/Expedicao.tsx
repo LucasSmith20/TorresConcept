@@ -1,0 +1,363 @@
+import TorresLayout from "@/components/TorresLayout";
+import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
+import {
+  CheckCircle2,
+  ChevronDown,
+  DollarSign,
+  Eye,
+  MapPin,
+  Package,
+  Search,
+  Tag,
+  Truck,
+  X,
+} from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+
+const STATUS_OPTIONS = [
+  { value: "", label: "Todos" },
+  { value: "em_separacao", label: "Em Separação" },
+  { value: "separado", label: "Separado" },
+  { value: "embalado", label: "Embalado" },
+  { value: "etiqueta_impressa", label: "Etiqueta Impressa" },
+  { value: "despachado", label: "Despachado" },
+];
+
+const STATUS_FLOW = ["em_separacao", "separado", "embalado", "etiqueta_impressa", "despachado"] as const;
+type StatusType = typeof STATUS_FLOW[number];
+
+const STATUS_LABELS: Record<StatusType, string> = {
+  em_separacao: "Em Separação",
+  separado: "Separado",
+  embalado: "Embalado",
+  etiqueta_impressa: "Etiqueta Impressa",
+  despachado: "Despachado",
+};
+
+const STATUS_ICONS: Record<StatusType, React.ElementType> = {
+  em_separacao: Package,
+  separado: CheckCircle2,
+  embalado: Package,
+  etiqueta_impressa: Tag,
+  despachado: Truck,
+};
+
+function fmt(val: string | null | undefined) {
+  if (!val || val === "0.00") return null;
+  return parseFloat(val).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+export default function Expedicao() {
+  const [statusFilter, setStatusFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [viewSku, setViewSku] = useState<string | null>(null);
+
+  const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
+  const { data: produtos } = trpc.produtos.list.useQuery({});
+  const updateStatusMutation = trpc.pedidos.updateStatus.useMutation({
+    onSuccess: () => { refetch(); toast.success("Status atualizado!"); },
+    onError: (err) => toast.error("Erro: " + err.message),
+  });
+
+  const filtered = pedidos?.filter((p) => {
+    if (!search) return true;
+    const s = search.toLowerCase();
+    return (
+      p.numeroPedido.toLowerCase().includes(s) ||
+      (p.numeroRastreio ?? "").toLowerCase().includes(s) ||
+      (p.clienteNome ?? "").toLowerCase().includes(s)
+    );
+  }) ?? [];
+
+  const getNextStatus = (current: StatusType): StatusType | null => {
+    const idx = STATUS_FLOW.indexOf(current);
+    return idx < STATUS_FLOW.length - 1 ? STATUS_FLOW[idx + 1] : null;
+  };
+
+  const countByStatus = (s: string) => pedidos?.filter((p) => p.status === s).length ?? 0;
+
+  // Find product by SKU — try exact match first, then prefix match
+  const findProdutoBySku = (sku: string | null | undefined) => {
+    if (!sku || !produtos) return null;
+    const skuNorm = sku.trim().toUpperCase();
+    // Exact match
+    let found = produtos.find((p) => (p.sku ?? "").toUpperCase() === skuNorm);
+    if (found) return found;
+    // Prefix match (remove variation suffix like (2))
+    const base = skuNorm.replace(/\(\d+\)$/, "").trim();
+    found = produtos.find((p) => (p.sku ?? "").toUpperCase().replace(/\(\d+\)$/, "").trim() === base);
+    if (found) return found;
+    // SKU starts with base
+    found = produtos.find((p) => (p.sku ?? "").toUpperCase().startsWith(base));
+    return found ?? null;
+  };
+
+  const viewProduto = viewSku ? findProdutoBySku(viewSku) : null;
+
+  return (
+    <TorresLayout title="Expedição" subtitle="Separação, embalagem e despacho de pedidos">
+      <div className="space-y-5">
+        {/* Status Summary */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {STATUS_FLOW.map((s) => {
+            const Icon = STATUS_ICONS[s];
+            return (
+              <button
+                key={s}
+                onClick={() => setStatusFilter(statusFilter === s ? "" : s)}
+                className={cn(
+                  "card-premium p-3 flex flex-col items-center gap-1.5 transition-all",
+                  statusFilter === s ? "border-primary bg-primary/5" : "hover:border-primary/30"
+                )}
+              >
+                <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", `status-${s}`)}>
+                  <Icon size={15} />
+                </div>
+                <p className="text-xl font-serif font-bold text-foreground">{countByStatus(s)}</p>
+                <p className="text-[10px] text-muted-foreground text-center leading-tight">{STATUS_LABELS[s]}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              placeholder="Buscar por pedido, rastreio ou cliente..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-4 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+          </div>
+          <div className="relative">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="appearance-none pl-4 pr-10 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
+            >
+              {STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+          </div>
+        </div>
+
+        {/* Pedidos Table */}
+        <div className="card-premium overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/50">
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Pedido</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider hidden sm:table-cell">Rastreio</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider hidden md:table-cell">Cliente</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Status</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider hidden lg:table-cell">Data</th>
+                  <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-12 text-muted-foreground text-sm">
+                      {pedidos?.length === 0 ? "Nenhum pedido importado ainda. Gere etiquetas para importar pedidos." : "Nenhum pedido encontrado com os filtros aplicados."}
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((pedido) => {
+                    const currentStatus = pedido.status as StatusType;
+                    const nextStatus = getNextStatus(currentStatus);
+                    const hasProduto = !!findProdutoBySku(pedido.skuPrincipal);
+                    return (
+                      <tr key={pedido.id} className="hover:bg-muted/30 transition-colors">
+                        <td className="px-4 py-3">
+                          <p className="font-mono text-xs font-medium text-foreground">{pedido.numeroPedido}</p>
+                          <p className="text-[10px] text-muted-foreground capitalize">{pedido.plataforma}</p>
+                        </td>
+                        <td className="px-4 py-3 hidden sm:table-cell">
+                          <p className="font-mono text-xs text-muted-foreground">{pedido.numeroRastreio ?? "—"}</p>
+                        </td>
+                        <td className="px-4 py-3 hidden md:table-cell">
+                          <p className="text-xs text-foreground truncate max-w-[150px]">{pedido.clienteNome ?? "—"}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold", `status-${currentStatus}`)}>
+                            {STATUS_LABELS[currentStatus]}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 hidden lg:table-cell">
+                          <p className="text-xs text-muted-foreground">
+                            {new Date(pedido.createdAt).toLocaleDateString("pt-BR")}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-2">
+                            {/* Eye button — always visible, shows product info or 'no SKU' message */}
+                            <button
+                              onClick={() => setViewSku(pedido.skuPrincipal ?? "__sem_sku__")}
+                              title={hasProduto ? `Ver produto: ${pedido.skuPrincipal}` : pedido.skuPrincipal ? `SKU: ${pedido.skuPrincipal} (não cadastrado)` : "SKU não disponível (pedido antigo)"}
+                              className={cn(
+                                "p-1.5 rounded-lg transition-all",
+                                hasProduto
+                                  ? "text-primary hover:bg-primary/10"
+                                  : "text-muted-foreground/40 hover:text-muted-foreground hover:bg-muted"
+                              )}
+                            >
+                              <Eye size={14} />
+                            </button>
+                            {nextStatus && (
+                              <button
+                                onClick={() => updateStatusMutation.mutate({ id: pedido.id, status: nextStatus })}
+                                disabled={updateStatusMutation.isPending}
+                                className="text-xs px-3 py-1.5 bg-primary/10 text-primary rounded-lg hover:bg-primary hover:text-primary-foreground transition-all font-medium"
+                              >
+                                → {STATUS_LABELS[nextStatus]}
+                              </button>
+                            )}
+                            {!nextStatus && (
+                              <span className="text-xs text-green-600 font-medium flex items-center gap-1">
+                                <CheckCircle2 size={12} /> Concluído
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          {filtered.length > 0 && (
+            <div className="px-4 py-3 border-t border-border bg-muted/30 text-xs text-muted-foreground">
+              {filtered.length} pedido(s) exibido(s)
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Product Preview Dialog */}
+      {viewSku && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+          onClick={() => setViewSku(null)}
+        >
+          <div
+            className="bg-background rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {viewProduto ? (
+              <>
+                {/* Product image */}
+                <div className="w-full aspect-video bg-muted flex items-center justify-center overflow-hidden">
+                  {viewProduto.fotoUrl ? (
+                    <img
+                      src={viewProduto.fotoUrl}
+                      alt={viewProduto.nome}
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 text-muted-foreground/40">
+                      <Package size={48} />
+                      <p className="text-xs">Sem imagem cadastrada</p>
+                    </div>
+                  )}
+                </div>
+                {/* Content */}
+                <div className="p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-serif font-semibold text-base text-foreground leading-tight">{viewProduto.nome}</h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">{viewProduto.codigoInterno}</p>
+                      {viewProduto.sku && <p className="text-xs text-muted-foreground">SKU: {viewProduto.sku}</p>}
+                    </div>
+                    <button onClick={() => setViewSku(null)} className="p-1.5 rounded-lg hover:bg-muted transition-colors shrink-0">
+                      <X size={16} className="text-muted-foreground" />
+                    </button>
+                  </div>
+
+                  {viewProduto.observacoesOperacionais && (
+                    <p className="text-sm text-muted-foreground bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/30 rounded-lg p-3 leading-relaxed">
+                      {viewProduto.observacoesOperacionais}
+                    </p>
+                  )}
+
+                  {viewProduto.localizacaoEstoque && (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <MapPin size={13} className="text-primary shrink-0" />
+                      <span className="font-medium">{viewProduto.localizacaoEstoque}</span>
+                    </div>
+                  )}
+
+                  {viewProduto.embalagemRecomendada && (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Package size={13} className="text-primary shrink-0" />
+                      <span>{viewProduto.embalagemRecomendada}</span>
+                    </div>
+                  )}
+
+                  {/* Pricing */}
+                  {viewProduto.precoVenda && parseFloat(viewProduto.precoVenda) > 0 && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <DollarSign size={13} className="text-primary shrink-0" />
+                      <span className="font-semibold text-primary">{fmt(viewProduto.precoVenda)}</span>
+                      {(() => {
+                        const ct = parseFloat(viewProduto.custoProduto ?? "0") + parseFloat(viewProduto.custoInsumos ?? "0") + parseFloat(viewProduto.custoOutros ?? "0");
+                        if (ct > 0) {
+                          const margem = (((parseFloat(viewProduto.precoVenda) - ct) / parseFloat(viewProduto.precoVenda)) * 100).toFixed(1);
+                          return <span className="text-xs text-muted-foreground">· Margem {margem}%</span>;
+                        }
+                        return null;
+                      })()}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : viewSku === "__sem_sku__" ? (
+              /* Old order — no SKU stored */
+              <div className="p-6 flex flex-col items-center gap-4 text-center">
+                <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center">
+                  <Package size={28} className="text-muted-foreground/40" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-foreground">SKU não disponível</h3>
+                  <p className="text-xs text-muted-foreground mt-2 leading-relaxed">Este pedido foi importado antes do registo de SKU ser activado. Processe um novo lote de etiquetas para que os pedidos futuros tenham o SKU associado automaticamente.</p>
+                </div>
+                <button
+                  onClick={() => setViewSku(null)}
+                  className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:opacity-90 transition-all"
+                >
+                  Fechar
+                </button>
+              </div>
+            ) : (
+              /* SKU not registered in catalogue */
+              <div className="p-6 flex flex-col items-center gap-4 text-center">
+                <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center">
+                  <Package size={28} className="text-muted-foreground/40" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-foreground">Produto não cadastrado</h3>
+                  <p className="text-sm text-muted-foreground mt-1">SKU: <span className="font-mono text-primary">{viewSku}</span></p>
+                  <p className="text-xs text-muted-foreground mt-2">Acesse o Catálogo de Produtos para cadastrar este SKU com imagem e informações.</p>
+                </div>
+                <button
+                  onClick={() => setViewSku(null)}
+                  className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:opacity-90 transition-all"
+                >
+                  Fechar
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </TorresLayout>
+  );
+}

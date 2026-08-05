@@ -1,0 +1,1038 @@
+import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import {
+  InsertUser,
+  apiKeys,
+  apiLogs,
+  atestados,
+  contasPagar,
+  contasReceber,
+  estoque,
+  ferias,
+  fornecedores,
+  integracoes,
+  itensPedido,
+  kitComponentes,
+  logsIntegracao,
+  lotesEtiquetas,
+  movimentacoesEstoque,
+  pagamentosFuncionarios,
+  pedidos,
+  pontoRegistros,
+  produtos,
+  recompras,
+  recibos,
+  registrosPonto,
+  solicitacoesVale,
+  users,
+  type InsertApiKey,
+  type InsertAtestado,
+  type InsertContaPagar,
+  type InsertContaReceber,
+  type InsertEstoque,
+  type InsertFerias,
+  type InsertFornecedor,
+  type InsertIntegracao,
+  type InsertItemPedido,
+  type InsertLogIntegracao,
+  type InsertLoteEtiqueta,
+  type InsertMovimentacaoEstoque,
+  type InsertPagamentoFuncionario,
+  type InsertPedido,
+  type InsertPontoRegistro,
+  type InsertProduto,
+  type InsertRecompra,
+  type InsertRegistroPonto,
+  type InsertSolicitacaoVale,
+  type User,
+} from "../drizzle/schema";
+
+let _db: ReturnType<typeof drizzle> | null = null;
+
+export async function getDb() {
+  if (!_db && process.env.DATABASE_URL) {
+    try {
+      // `prepare: false` is required for connection poolers such as
+      // Supabase's pgbouncer (transaction mode).
+      const client = postgres(process.env.DATABASE_URL, { prepare: false });
+      _db = drizzle(client);
+    } catch (error) {
+      console.warn("[Database] Failed to connect:", error);
+      _db = null;
+    }
+  }
+  return _db;
+}
+
+// ─── USERS ────────────────────────────────────────────────────────────────────
+export async function upsertUser(user: InsertUser): Promise<void> {
+  if (!user.openId) throw new Error("User openId is required for upsert");
+  const db = await getDb();
+  if (!db) return;
+
+  const values: InsertUser = { openId: user.openId };
+  const updateSet: Record<string, unknown> = {};
+
+  const textFields = ["name", "email", "loginMethod"] as const;
+  for (const field of textFields) {
+    const value = user[field];
+    if (value === undefined) continue;
+    const normalized = value ?? null;
+    values[field] = normalized;
+    updateSet[field] = normalized;
+  }
+
+  if (user.lastSignedIn !== undefined) {
+    values.lastSignedIn = user.lastSignedIn;
+    updateSet.lastSignedIn = user.lastSignedIn;
+  }
+  if (user.role !== undefined) {
+    values.role = user.role;
+    updateSet.role = user.role;
+  }
+
+  if (!values.lastSignedIn) values.lastSignedIn = new Date();
+  if (Object.keys(updateSet).length === 0) updateSet.lastSignedIn = new Date();
+
+  await db
+    .insert(users)
+    .values(values)
+    .onConflictDoUpdate({ target: users.openId, set: updateSet });
+}
+
+export async function getUserByOpenId(openId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function getAllUsers() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(users).orderBy(asc(users.name));
+}
+
+export async function getUserByUsername(username: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.username, username)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function getUserById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function updateUserLastSignedIn(id: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, id));
+}
+
+export async function createLocalUser(data: {
+  name: string;
+  username: string;
+  senhaHash: string;
+  role: "user" | "admin";
+  perfilAcesso: "admin" | "auxiliar" | "freelance" | "domestica";
+  modulosAcesso?: string[];
+  salarioBase?: string;
+  tipoSalario?: "mensal" | "semanal" | "diario" | "hora";
+  diaVale?: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(users).values({
+    name: data.name,
+    username: data.username,
+    senhaHash: data.senhaHash,
+    role: data.role,
+    perfilAcesso: data.perfilAcesso,
+    modulosAcesso: data.modulosAcesso ?? null,
+    salarioBase: data.salarioBase ?? "0.00",
+    tipoSalario: data.tipoSalario ?? "mensal",
+    diaVale: data.diaVale ?? 20,
+    loginMethod: "local",
+    lastSignedIn: new Date(),
+  });
+}
+
+export async function updateLocalUser(id: number, data: {
+  name?: string;
+  username?: string;
+  senhaHash?: string;
+  role?: "user" | "admin";
+  perfilAcesso?: "admin" | "auxiliar" | "freelance" | "domestica";
+  modulosAcesso?: string[] | null;
+  salarioBase?: string;
+  tipoSalario?: "mensal" | "semanal" | "diario" | "hora";
+  diaVale?: number;
+  ativo?: boolean;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const updateData: Record<string, unknown> = {};
+  if (data.name !== undefined) updateData.name = data.name;
+  if (data.username !== undefined) updateData.username = data.username;
+  if (data.senhaHash !== undefined) updateData.senhaHash = data.senhaHash;
+  if (data.role !== undefined) updateData.role = data.role;
+  if (data.perfilAcesso !== undefined) updateData.perfilAcesso = data.perfilAcesso;
+  if (data.modulosAcesso !== undefined) updateData.modulosAcesso = data.modulosAcesso;
+  if (data.salarioBase !== undefined) updateData.salarioBase = data.salarioBase;
+  if (data.tipoSalario !== undefined) updateData.tipoSalario = data.tipoSalario;
+  if (data.diaVale !== undefined) updateData.diaVale = data.diaVale;
+  if (data.ativo !== undefined) updateData.ativo = data.ativo;
+  if (Object.keys(updateData).length === 0) return;
+  await db.update(users).set(updateData).where(eq(users.id, id));
+}
+
+// ─── FORNECEDORES ─────────────────────────────────────────────────────────────
+export async function getFornecedores() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(fornecedores).where(eq(fornecedores.ativo, true)).orderBy(asc(fornecedores.nome));
+}
+
+export async function createFornecedor(data: InsertFornecedor) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(fornecedores).values(data);
+}
+
+export async function updateFornecedor(id: number, data: Partial<InsertFornecedor>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(fornecedores).set(data).where(eq(fornecedores.id, id));
+}
+
+// ─── PRODUTOS ─────────────────────────────────────────────────────────────────
+export async function getProdutos(includeInactive = false) {
+  const db = await getDb();
+  if (!db) return [];
+  const where = includeInactive ? undefined : eq(produtos.ativo, true);
+  const query = db.select().from(produtos);
+  if (where) return query.where(where).orderBy(asc(produtos.nome));
+  return query.orderBy(asc(produtos.nome));
+}
+
+export async function getProdutoById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(produtos).where(eq(produtos.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getProdutoByCodigoInterno(codigo: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(produtos).where(eq(produtos.codigoInterno, codigo)).limit(1);
+  return result[0];
+}
+
+export async function createProduto(data: InsertProduto) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.insert(produtos).values(data);
+  const insertId = (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+  // Create estoque entry
+  await db.insert(estoque).values({ produtoId: insertId, quantidadeDisponivel: 0, quantidadeMinima: 0 });
+  return insertId;
+}
+
+export async function updateProduto(id: number, data: Partial<InsertProduto>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(produtos).set({ ...data, updatedAt: new Date() }).where(eq(produtos.id, id));
+}
+
+// ─── ESTOQUE ──────────────────────────────────────────────────────────────────
+export async function getEstoque() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: estoque.id,
+      produtoId: estoque.produtoId,
+      quantidadeDisponivel: estoque.quantidadeDisponivel,
+      quantidadeMinima: estoque.quantidadeMinima,
+      quantidadeComprometida: estoque.quantidadeComprometida,
+      updatedAt: estoque.updatedAt,
+      produto: {
+        id: produtos.id,
+        codigoInterno: produtos.codigoInterno,
+        sku: produtos.sku,
+        nome: produtos.nome,
+        fotoUrl: produtos.fotoUrl,
+        localizacaoEstoque: produtos.localizacaoEstoque,
+        isKit: produtos.isKit,
+        isEmbalagem: produtos.isEmbalagem,
+        isInsumo: produtos.isInsumo,
+      },
+    })
+    .from(estoque)
+    .innerJoin(produtos, eq(estoque.produtoId, produtos.id))
+    .where(eq(produtos.ativo, true))
+    .orderBy(asc(produtos.nome));
+}
+
+export async function getEstoqueCritico() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ id: estoque.id, produtoId: estoque.produtoId, quantidadeDisponivel: estoque.quantidadeDisponivel, quantidadeMinima: estoque.quantidadeMinima, produto: { nome: produtos.nome, codigoInterno: produtos.codigoInterno } })
+    .from(estoque)
+    .innerJoin(produtos, eq(estoque.produtoId, produtos.id))
+    .where(and(eq(produtos.ativo, true), lte(estoque.quantidadeDisponivel, estoque.quantidadeMinima)));
+}
+
+export async function ajustarEstoque(produtoId: number, quantidade: number, tipo: "entrada" | "saida" | "ajuste", usuarioId: number, motivo?: string, referenciaPedido?: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+
+  const estoqueAtual = await db.select().from(estoque).where(eq(estoque.produtoId, produtoId)).limit(1);
+  if (estoqueAtual.length === 0) {
+    await db.insert(estoque).values({ produtoId, quantidadeDisponivel: tipo === "entrada" ? quantidade : 0 });
+  } else {
+    const delta = tipo === "saida" ? -quantidade : tipo === "entrada" ? quantidade : quantidade;
+    await db.update(estoque).set({ quantidadeDisponivel: sql`${estoque.quantidadeDisponivel} + ${delta}` }).where(eq(estoque.produtoId, produtoId));
+  }
+
+  await db.insert(movimentacoesEstoque).values({ produtoId, tipo, quantidade, usuarioId, motivo, referenciaPedido });
+}
+
+export async function getMovimentacoes(produtoId?: number, limit = 50) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db
+    .select({
+      id: movimentacoesEstoque.id,
+      produtoId: movimentacoesEstoque.produtoId,
+      tipo: movimentacoesEstoque.tipo,
+      quantidade: movimentacoesEstoque.quantidade,
+      referenciaPedido: movimentacoesEstoque.referenciaPedido,
+      motivo: movimentacoesEstoque.motivo,
+      dataHora: movimentacoesEstoque.dataHora,
+      createdAt: movimentacoesEstoque.dataHora,
+      produto: { nome: produtos.nome, codigoInterno: produtos.codigoInterno },
+    })
+    .from(movimentacoesEstoque)
+    .innerJoin(produtos, eq(movimentacoesEstoque.produtoId, produtos.id))
+    .orderBy(desc(movimentacoesEstoque.dataHora))
+    .limit(limit);
+
+  if (produtoId) return query.where(eq(movimentacoesEstoque.produtoId, produtoId));
+  return query;
+}
+
+// ─── PEDIDOS ──────────────────────────────────────────────────────────────────
+export async function getPedidos(status?: string, search?: string) {
+  const db = await getDb();
+  if (!db) return [];
+  const conditions = [];
+  if (status) conditions.push(eq(pedidos.status, status as typeof pedidos.status._.data));
+  if (conditions.length > 0) {
+    return db.select().from(pedidos).where(and(...conditions)).orderBy(desc(pedidos.createdAt));
+  }
+  return db.select().from(pedidos).orderBy(desc(pedidos.createdAt));
+}
+
+export async function getPedidoById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(pedidos).where(eq(pedidos.id, id)).limit(1);
+  return result[0];
+}
+
+export async function createPedido(data: InsertPedido) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(pedidos).values(data);
+}
+
+export async function updatePedidoStatus(id: number, status: typeof pedidos.status._.data, usuarioId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const updateData: Partial<InsertPedido> = { status, updatedAt: new Date() };
+  if (status === "embalado") { updateData.usuarioEmbaloId = usuarioId; updateData.dataEmbalo = new Date(); }
+  if (status === "despachado") updateData.dataDespacho = new Date();
+  await db.update(pedidos).set(updateData).where(eq(pedidos.id, id));
+}
+
+export async function getItensPedido(pedidoId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(itensPedido).where(eq(itensPedido.pedidoId, pedidoId));
+}
+
+// ─── LOTES DE ETIQUETAS ───────────────────────────────────────────────────────
+export async function getLotesEtiquetas() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(lotesEtiquetas).orderBy(desc(lotesEtiquetas.createdAt)).limit(50);
+}
+
+export async function createLoteEtiqueta(data: InsertLoteEtiqueta) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.insert(lotesEtiquetas).values(data);
+  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+}
+
+export async function updateLoteEtiqueta(id: number, data: Partial<InsertLoteEtiqueta>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(lotesEtiquetas).set(data).where(eq(lotesEtiquetas.id, id));
+}
+
+// ─── RECOMPRAS ────────────────────────────────────────────────────────────────
+export async function getRecompras() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: recompras.id,
+      produtoId: recompras.produtoId,
+      fornecedorId: recompras.fornecedorId,
+      quantidadeSugerida: recompras.quantidadeSugerida,
+      quantidadePedida: recompras.quantidadePedida,
+      custoUnitario: recompras.custoUnitario,
+      status: recompras.status,
+      previsaoRuptura: recompras.previsaoRuptura,
+      mediaVendasDia: recompras.mediaVendasDia,
+      observacoes: recompras.observacoes,
+      createdAt: recompras.createdAt,
+      produto: { nome: produtos.nome, codigoInterno: produtos.codigoInterno, sku: produtos.sku },
+      estoqueAtual: estoque.quantidadeDisponivel,
+      estoqueMinimo: estoque.quantidadeMinima,
+    })
+    .from(recompras)
+    .innerJoin(produtos, eq(recompras.produtoId, produtos.id))
+    .leftJoin(estoque, eq(recompras.produtoId, estoque.produtoId))
+    .orderBy(desc(recompras.createdAt));
+}
+
+export async function createRecompra(data: InsertRecompra) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(recompras).values(data);
+}
+
+export async function updateRecompraStatus(id: number, status: typeof recompras.status._.data) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(recompras).set({ status, updatedAt: new Date() }).where(eq(recompras.id, id));
+}
+
+export async function getProdutosAbaixoMinimo() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      produtoId: estoque.produtoId,
+      quantidadeDisponivel: estoque.quantidadeDisponivel,
+      quantidadeMinima: estoque.quantidadeMinima,
+      produto: { nome: produtos.nome, codigoInterno: produtos.codigoInterno, sku: produtos.sku, fornecedorId: produtos.fornecedorId },
+    })
+    .from(estoque)
+    .innerJoin(produtos, eq(estoque.produtoId, produtos.id))
+    .where(and(eq(produtos.ativo, true), lt(estoque.quantidadeDisponivel, estoque.quantidadeMinima)));
+}
+
+// ─── PONTO ────────────────────────────────────────────────────────────────────
+export async function registrarPonto(data: InsertPontoRegistro) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(pontoRegistros).values(data);
+}
+
+export async function getPontoHoje(usuarioId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+  const amanha = new Date(hoje);
+  amanha.setDate(amanha.getDate() + 1);
+  return db.select().from(pontoRegistros).where(and(eq(pontoRegistros.usuarioId, usuarioId), gte(pontoRegistros.dataHora, hoje), lt(pontoRegistros.dataHora, amanha))).orderBy(asc(pontoRegistros.dataHora));
+}
+
+export async function getPontoHistorico(usuarioId: number, limit = 30) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(pontoRegistros).where(eq(pontoRegistros.usuarioId, usuarioId)).orderBy(desc(pontoRegistros.dataHora)).limit(limit);
+}
+
+// ─── SOLICITAÇÕES DE VALE ─────────────────────────────────────────────────────
+export async function getSolicitacoesVale(usuarioId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+  if (usuarioId) return db.select().from(solicitacoesVale).where(eq(solicitacoesVale.usuarioId, usuarioId)).orderBy(desc(solicitacoesVale.createdAt));
+  return db.select().from(solicitacoesVale).orderBy(desc(solicitacoesVale.createdAt));
+}
+
+export async function createSolicitacaoVale(data: InsertSolicitacaoVale) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(solicitacoesVale).values(data);
+}
+
+// ─── ATESTADOS ────────────────────────────────────────────────────────────────
+export async function createAtestado(data: InsertAtestado) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(atestados).values(data);
+}
+
+export async function getAtestados(usuarioId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+  if (usuarioId) return db.select().from(atestados).where(eq(atestados.usuarioId, usuarioId)).orderBy(desc(atestados.createdAt));
+  return db.select().from(atestados).orderBy(desc(atestados.createdAt));
+}
+
+// ─── DASHBOARD ────────────────────────────────────────────────────────────────
+export async function getDashboardIndicadores() {
+  const db = await getDb();
+  if (!db) return null;
+
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+
+  const [pedidosHoje, pedidosPendentes, pedidosEmbalados, pedidosSemEtiqueta, estoqueCritico] = await Promise.all([
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(gte(pedidos.createdAt, hoje)),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(eq(pedidos.status, "em_separacao")),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(eq(pedidos.status, "embalado")),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(eq(pedidos.status, "em_separacao"), sql`${pedidos.loteEtiquetaId} IS NULL`)),
+    db.select({ count: sql<number>`count(*)` }).from(estoque).innerJoin(produtos, eq(estoque.produtoId, produtos.id)).where(and(eq(produtos.ativo, true), lte(estoque.quantidadeDisponivel, estoque.quantidadeMinima))),
+  ]);
+
+  return {
+    vendasHoje: pedidosHoje[0]?.count ?? 0,
+    pedidosPendentes: pedidosPendentes[0]?.count ?? 0,
+    pedidosEmbalados: pedidosEmbalados[0]?.count ?? 0,
+    pedidosSemEtiqueta: pedidosSemEtiqueta[0]?.count ?? 0,
+    estoqueCritico: estoqueCritico[0]?.count ?? 0,
+  };
+}
+
+// ─── RECIBOS ──────────────────────────────────────────────────────────────────
+export async function createRecibo(data: {
+  favorecidoNome: string;
+  favorecidoCpf?: string;
+  favorecidoEndereco?: string;
+  favorecidoTelefone?: string;
+  itens: Array<{ descricao: string; valor: number }>;
+  totalBruto: string;
+  descontos?: string;
+  totalLiquido: string;
+  dataPagamento: Date;
+  periodoReferencia?: string;
+  formaPagamento?: string;
+  observacoes?: string;
+  pdfUrl?: string;
+  pdfKey?: string;
+  usuarioId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const [result] = await db.insert(recibos).values({
+    favorecidoNome: data.favorecidoNome,
+    favorecidoCpf: data.favorecidoCpf,
+    favorecidoEndereco: data.favorecidoEndereco,
+    favorecidoTelefone: data.favorecidoTelefone,
+    itens: data.itens,
+    totalBruto: data.totalBruto,
+    descontos: data.descontos ?? "0.00",
+    totalLiquido: data.totalLiquido,
+    dataPagamento: data.dataPagamento,
+    periodoReferencia: data.periodoReferencia,
+    formaPagamento: data.formaPagamento ?? "PIX",
+    observacoes: data.observacoes,
+    pdfUrl: data.pdfUrl,
+    pdfKey: data.pdfKey,
+    status: "pendente",
+    usuarioId: data.usuarioId,
+  });
+  return result;
+}
+
+export async function getRecibos(usuarioId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(recibos).orderBy(desc(recibos.createdAt));
+  if (usuarioId) {
+    return query.where(eq(recibos.usuarioId, usuarioId));
+  }
+  return query;
+}
+
+export async function getReciboById(id: number) {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(recibos).where(eq(recibos.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function updateReciboStatus(id: number, status: "pendente" | "enviado" | "assinado" | "arquivado") {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(recibos).set({ status, updatedAt: new Date() }).where(eq(recibos.id, id));
+}
+
+export async function updateReciboAssinado(id: number, assinadoUrl: string, assinadoKey: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(recibos).set({ assinadoUrl, assinadoKey, status: "assinado", updatedAt: new Date() }).where(eq(recibos.id, id));
+}
+
+// ─── REGISTROS PONTO (novo módulo ADP-style) ──────────────────────────────────
+export async function registrarPontoNovo(data: InsertRegistroPonto) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const [result] = await db.insert(registrosPonto).values(data);
+  return result;
+}
+
+export async function getRegistrosPontoHoje(usuarioId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+  const amanha = new Date(hoje);
+  amanha.setDate(amanha.getDate() + 1);
+  return db
+    .select()
+    .from(registrosPonto)
+    .where(and(eq(registrosPonto.usuarioId, usuarioId), gte(registrosPonto.dataHora, hoje), lt(registrosPonto.dataHora, amanha)))
+    .orderBy(asc(registrosPonto.dataHora));
+}
+
+export async function getRegistrosPontoHistorico(usuarioId: number, limit = 60) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select()
+    .from(registrosPonto)
+    .where(eq(registrosPonto.usuarioId, usuarioId))
+    .orderBy(desc(registrosPonto.dataHora))
+    .limit(limit);
+}
+
+export async function getRegistrosPontoTodos(limit = 200) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: registrosPonto.id,
+      usuarioId: registrosPonto.usuarioId,
+      tipo: registrosPonto.tipo,
+      dataHora: registrosPonto.dataHora,
+      observacao: registrosPonto.observacao,
+      aprovado: registrosPonto.aprovado,
+      aprovadoPorId: registrosPonto.aprovadoPorId,
+      editadoPorAdmin: registrosPonto.editadoPorAdmin,
+      createdAt: registrosPonto.createdAt,
+      userName: users.name,
+    })
+    .from(registrosPonto)
+    .leftJoin(users, eq(registrosPonto.usuarioId, users.id))
+    .orderBy(desc(registrosPonto.dataHora))
+    .limit(limit);
+}
+
+export async function updateRegistroPonto(id: number, data: Partial<InsertRegistroPonto> & { editadoPorAdmin?: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(registrosPonto).set(data).where(eq(registrosPonto.id, id));
+}
+
+export async function deleteRegistroPonto(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.delete(registrosPonto).where(eq(registrosPonto.id, id));
+}
+
+// ─── PAGAMENTOS FUNCIONÁRIOS ──────────────────────────────────────────────────
+export async function createPagamentoFuncionario(data: InsertPagamentoFuncionario) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const [result] = await db.insert(pagamentosFuncionarios).values(data);
+  return result;
+}
+
+export async function getPagamentosFuncionario(usuarioId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db
+    .select({
+      id: pagamentosFuncionarios.id,
+      usuarioId: pagamentosFuncionarios.usuarioId,
+      tipo: pagamentosFuncionarios.tipo,
+      periodo: pagamentosFuncionarios.periodo,
+      horasTrabalhadas: pagamentosFuncionarios.horasTrabalhadas,
+      valorBruto: pagamentosFuncionarios.valorBruto,
+      descontos: pagamentosFuncionarios.descontos,
+      totalLiquido: pagamentosFuncionarios.totalLiquido,
+      dataPagamento: pagamentosFuncionarios.dataPagamento,
+      formaPagamento: pagamentosFuncionarios.formaPagamento,
+      observacoes: pagamentosFuncionarios.observacoes,
+      status: pagamentosFuncionarios.status,
+      registradoPorId: pagamentosFuncionarios.registradoPorId,
+      createdAt: pagamentosFuncionarios.createdAt,
+      updatedAt: pagamentosFuncionarios.updatedAt,
+      userName: users.name,
+    })
+    .from(pagamentosFuncionarios)
+    .leftJoin(users, eq(pagamentosFuncionarios.usuarioId, users.id))
+    .orderBy(desc(pagamentosFuncionarios.dataPagamento));
+  if (usuarioId) {
+    return query.where(eq(pagamentosFuncionarios.usuarioId, usuarioId));
+  }
+  return query;
+}
+
+export async function updatePagamentoStatus(id: number, status: "pendente" | "pago" | "cancelado") {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(pagamentosFuncionarios).set({ status, updatedAt: new Date() }).where(eq(pagamentosFuncionarios.id, id));
+}
+
+// ─── FÉRIAS / AFASTAMENTOS ────────────────────────────────────────────────────
+export async function createFerias(data: InsertFerias) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const [result] = await db.insert(ferias).values(data);
+  return result;
+}
+
+export async function getFeriasList(usuarioId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db
+    .select({
+      id: ferias.id,
+      usuarioId: ferias.usuarioId,
+      dataInicio: ferias.dataInicio,
+      dataFim: ferias.dataFim,
+      diasTotal: ferias.diasTotal,
+      tipo: ferias.tipo,
+      status: ferias.status,
+      observacao: ferias.observacao,
+      aprovadoPorId: ferias.aprovadoPorId,
+      createdAt: ferias.createdAt,
+      updatedAt: ferias.updatedAt,
+      userName: users.name,
+    })
+    .from(ferias)
+    .leftJoin(users, eq(ferias.usuarioId, users.id))
+    .orderBy(desc(ferias.dataInicio));
+  if (usuarioId) {
+    return query.where(eq(ferias.usuarioId, usuarioId));
+  }
+  return query;
+}
+
+export async function updateFeriasStatus(id: number, status: "solicitado" | "aprovado" | "rejeitado" | "concluido", aprovadoPorId?: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const data: Record<string, unknown> = { status, updatedAt: new Date() };
+  if (aprovadoPorId !== undefined) data.aprovadoPorId = aprovadoPorId;
+  await db.update(ferias).set(data).where(eq(ferias.id, id));
+}
+
+// ─── INTEGRAÇÕES ────────────────────────────────────────────────────────────────
+export async function getIntegracoes() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(integracoes).orderBy(asc(integracoes.nome));
+}
+
+export async function getIntegracaoById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(integracoes).where(eq(integracoes.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+export async function createIntegracao(data: InsertIntegracao) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.insert(integracoes).values(data);
+  return result;
+}
+
+export async function updateIntegracao(id: number, data: Partial<InsertIntegracao>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(integracoes).set(data).where(eq(integracoes.id, id));
+}
+
+export async function deleteIntegracao(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.delete(logsIntegracao).where(eq(logsIntegracao.integracaoId, id));
+  await db.delete(integracoes).where(eq(integracoes.id, id));
+}
+
+export async function registrarLogIntegracao(data: InsertLogIntegracao) {
+  const db = await getDb();
+  if (!db) return;
+  await db.insert(logsIntegracao).values(data);
+}
+
+export async function getLogsIntegracao(integracaoId?: number, limit = 50) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(logsIntegracao).orderBy(desc(logsIntegracao.createdAt)).limit(limit);
+  if (integracaoId) return query.where(eq(logsIntegracao.integracaoId, integracaoId));
+  return query;
+}
+
+// ─── FINANCEIRO: CONTAS A PAGAR ─────────────────────────────────────────────────
+export async function getContasPagar(status?: string) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(contasPagar).orderBy(asc(contasPagar.dataVencimento));
+  if (status) return query.where(eq(contasPagar.status, status as typeof contasPagar.status._.data));
+  return query;
+}
+
+export async function createContaPagar(data: InsertContaPagar) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(contasPagar).values(data);
+}
+
+export async function updateContaPagar(id: number, data: Partial<InsertContaPagar>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(contasPagar).set(data).where(eq(contasPagar.id, id));
+}
+
+export async function marcarContaPagarPaga(id: number, formaPagamento?: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(contasPagar).set({ status: "pago", dataPagamento: new Date(), formaPagamento }).where(eq(contasPagar.id, id));
+}
+
+export async function deleteContaPagar(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.delete(contasPagar).where(eq(contasPagar.id, id));
+}
+
+// ─── FINANCEIRO: CONTAS A RECEBER ───────────────────────────────────────────────
+export async function getContasReceber(status?: string) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(contasReceber).orderBy(asc(contasReceber.dataVencimento));
+  if (status) return query.where(eq(contasReceber.status, status as typeof contasReceber.status._.data));
+  return query;
+}
+
+export async function createContaReceber(data: InsertContaReceber) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(contasReceber).values(data);
+}
+
+export async function updateContaReceber(id: number, data: Partial<InsertContaReceber>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(contasReceber).set(data).where(eq(contasReceber.id, id));
+}
+
+export async function marcarContaReceberRecebida(id: number, formaRecebimento?: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(contasReceber).set({ status: "recebido", dataRecebimento: new Date(), formaRecebimento }).where(eq(contasReceber.id, id));
+}
+
+export async function deleteContaReceber(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.delete(contasReceber).where(eq(contasReceber.id, id));
+}
+
+// ─── FINANCEIRO: RESUMO E FLUXO DE CAIXA ────────────────────────────────────────
+export async function getResumoFinanceiro() {
+  const db = await getDb();
+  if (!db) {
+    return {
+      totalReceber: 0,
+      totalPagar: 0,
+      totalRecebido: 0,
+      totalPago: 0,
+      contasAtrasadasPagar: 0,
+      contasAtrasadasReceber: 0,
+      saldoProjetado: 0,
+      fluxoMensal: [],
+    };
+  }
+
+  const hoje = new Date();
+
+  // Marca como atrasado quem passou do vencimento e ainda está pendente
+  await db.update(contasPagar).set({ status: "atrasado" }).where(and(eq(contasPagar.status, "pendente"), lt(contasPagar.dataVencimento, hoje)));
+  await db.update(contasReceber).set({ status: "atrasado" }).where(and(eq(contasReceber.status, "pendente"), lt(contasReceber.dataVencimento, hoje)));
+
+  const [pagarPendente, pagarPago, pagarAtrasado, receberPendente, receberRecebido, receberAtrasado] = await Promise.all([
+    db.select({ total: sql<string>`COALESCE(SUM(${contasPagar.valor}), 0)` }).from(contasPagar).where(eq(contasPagar.status, "pendente")),
+    db.select({ total: sql<string>`COALESCE(SUM(${contasPagar.valor}), 0)` }).from(contasPagar).where(eq(contasPagar.status, "pago")),
+    db.select({ total: sql<string>`COALESCE(SUM(${contasPagar.valor}), 0)`, count: sql<number>`COUNT(*)` }).from(contasPagar).where(eq(contasPagar.status, "atrasado")),
+    db.select({ total: sql<string>`COALESCE(SUM(${contasReceber.valor}), 0)` }).from(contasReceber).where(eq(contasReceber.status, "pendente")),
+    db.select({ total: sql<string>`COALESCE(SUM(${contasReceber.valor}), 0)` }).from(contasReceber).where(eq(contasReceber.status, "recebido")),
+    db.select({ total: sql<string>`COALESCE(SUM(${contasReceber.valor}), 0)`, count: sql<number>`COUNT(*)` }).from(contasReceber).where(eq(contasReceber.status, "atrasado")),
+  ]);
+
+  const totalPagar = Number(pagarPendente[0]?.total ?? 0) + Number(pagarAtrasado[0]?.total ?? 0);
+  const totalReceber = Number(receberPendente[0]?.total ?? 0) + Number(receberAtrasado[0]?.total ?? 0);
+
+  // Fluxo dos últimos 6 meses (entradas x saídas realizadas)
+  const seisMesesAtras = new Date();
+  seisMesesAtras.setMonth(seisMesesAtras.getMonth() - 5);
+  seisMesesAtras.setDate(1);
+  seisMesesAtras.setHours(0, 0, 0, 0);
+
+  const [entradasPorMes, saidasPorMes] = await Promise.all([
+    db
+      .select({ mes: sql<string>`TO_CHAR(${contasReceber.dataRecebimento}, 'YYYY-MM')`, total: sql<string>`SUM(${contasReceber.valor})` })
+      .from(contasReceber)
+      .where(and(eq(contasReceber.status, "recebido"), gte(contasReceber.dataRecebimento, seisMesesAtras)))
+      .groupBy(sql`TO_CHAR(${contasReceber.dataRecebimento}, 'YYYY-MM')`),
+    db
+      .select({ mes: sql<string>`TO_CHAR(${contasPagar.dataPagamento}, 'YYYY-MM')`, total: sql<string>`SUM(${contasPagar.valor})` })
+      .from(contasPagar)
+      .where(and(eq(contasPagar.status, "pago"), gte(contasPagar.dataPagamento, seisMesesAtras)))
+      .groupBy(sql`TO_CHAR(${contasPagar.dataPagamento}, 'YYYY-MM')`),
+  ]);
+
+  const fluxoMensal: { mes: string; entradas: number; saidas: number }[] = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date();
+    d.setMonth(d.getMonth() - i);
+    const chave = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const entrada = entradasPorMes.find((e) => e.mes === chave);
+    const saida = saidasPorMes.find((s) => s.mes === chave);
+    fluxoMensal.push({
+      mes: d.toLocaleDateString("pt-BR", { month: "short" }),
+      entradas: Number(entrada?.total ?? 0),
+      saidas: Number(saida?.total ?? 0),
+    });
+  }
+
+  return {
+    totalReceber,
+    totalPagar,
+    totalRecebido: Number(receberRecebido[0]?.total ?? 0),
+    totalPago: Number(pagarPago[0]?.total ?? 0),
+    contasAtrasadasPagar: Number(pagarAtrasado[0]?.count ?? 0),
+    contasAtrasadasReceber: Number(receberAtrasado[0]?.count ?? 0),
+    saldoProjetado: totalReceber - totalPagar,
+    fluxoMensal,
+  };
+}
+
+// ─── API: CHAVES DE ACESSO ──────────────────────────────────────────────────────
+export async function getApiKeys() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: apiKeys.id,
+      nome: apiKeys.nome,
+      chavePrefix: apiKeys.chavePrefix,
+      permissoes: apiKeys.permissoes,
+      status: apiKeys.status,
+      ultimoUsoEm: apiKeys.ultimoUsoEm,
+      expiraEm: apiKeys.expiraEm,
+      createdAt: apiKeys.createdAt,
+    })
+    .from(apiKeys)
+    .orderBy(desc(apiKeys.createdAt));
+}
+
+export async function createApiKey(data: InsertApiKey) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.insert(apiKeys).values(data);
+  return result;
+}
+
+export async function revokeApiKey(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(apiKeys).set({ status: "revogada" }).where(eq(apiKeys.id, id));
+}
+
+export async function deleteApiKey(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.delete(apiKeys).where(eq(apiKeys.id, id));
+}
+
+// ─── API: LOGS DE REQUISIÇÕES ────────────────────────────────────────────────────
+export async function getApiLogs(limit = 100) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(apiLogs).orderBy(desc(apiLogs.createdAt)).limit(limit);
+}
+
+export async function registrarApiLog(data: InsertApiLog) {
+  const db = await getDb();
+  if (!db) return;
+  await db.insert(apiLogs).values(data);
+}
+
+export async function getApiStats() {
+  const db = await getDb();
+  if (!db) return { totalRequests: 0, requestsHoje: 0, taxaErro: 0, tempoMedioMs: 0, chavesAtivas: 0 };
+
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+
+  const [total, hojeCount, erros, tempoMedio, chavesAtivas] = await Promise.all([
+    db.select({ count: sql<number>`COUNT(*)` }).from(apiLogs),
+    db.select({ count: sql<number>`COUNT(*)` }).from(apiLogs).where(gte(apiLogs.createdAt, hoje)),
+    db.select({ count: sql<number>`COUNT(*)` }).from(apiLogs).where(gte(apiLogs.statusCode, 400)),
+    db.select({ media: sql<string>`COALESCE(AVG(${apiLogs.tempoRespostaMs}), 0)` }).from(apiLogs),
+    db.select({ count: sql<number>`COUNT(*)` }).from(apiKeys).where(eq(apiKeys.status, "ativa")),
+  ]);
+
+  const totalCount = Number(total[0]?.count ?? 0);
+  const errosCount = Number(erros[0]?.count ?? 0);
+
+  return {
+    totalRequests: totalCount,
+    requestsHoje: Number(hojeCount[0]?.count ?? 0),
+    taxaErro: totalCount > 0 ? Math.round((errosCount / totalCount) * 1000) / 10 : 0,
+    tempoMedioMs: Math.round(Number(tempoMedio[0]?.media ?? 0)),
+    chavesAtivas: Number(chavesAtivas[0]?.count ?? 0),
+  };
+}
+
+// ─── ESTOQUE: VALORIZAÇÃO ────────────────────────────────────────────────────────
+export async function getEstoqueValorizado() {
+  const db = await getDb();
+  if (!db) return { valorTotal: 0, quantidadeTotal: 0, skusAtivos: 0 };
+
+  const result = await db
+    .select({
+      valorTotal: sql<string>`COALESCE(SUM(${estoque.quantidadeDisponivel} * (${produtos.custoProduto} + ${produtos.custoInsumos} + ${produtos.custoOutros})), 0)`,
+      quantidadeTotal: sql<string>`COALESCE(SUM(${estoque.quantidadeDisponivel}), 0)`,
+      skusAtivos: sql<number>`COUNT(*)`,
+    })
+    .from(estoque)
+    .innerJoin(produtos, eq(estoque.produtoId, produtos.id))
+    .where(eq(produtos.ativo, true));
+
+  return {
+    valorTotal: Number(result[0]?.valorTotal ?? 0),
+    quantidadeTotal: Number(result[0]?.quantidadeTotal ?? 0),
+    skusAtivos: Number(result[0]?.skusAtivos ?? 0),
+  };
+}

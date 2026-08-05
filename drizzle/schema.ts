@@ -1,0 +1,477 @@
+import {
+  boolean,
+  decimal,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  varchar,
+} from "drizzle-orm/pg-core";
+
+// ─── ENUMS ──────────────────────────────────────────────────────────────────────
+export const roleEnum = pgEnum("role", ["user", "admin"]);
+export const perfilAcessoEnum = pgEnum("perfil_acesso", ["admin", "auxiliar", "freelance", "domestica"]);
+export const tipoSalarioEnum = pgEnum("tipo_salario", ["mensal", "semanal", "diario", "hora"]);
+export const tipoMovimentacaoEnum = pgEnum("tipo_movimentacao", ["entrada", "saida", "ajuste"]);
+export const plataformaEnum = pgEnum("plataforma", ["shopee", "tiktok", "outro"]);
+export const statusPedidoEnum = pgEnum("status_pedido", [
+  "em_separacao",
+  "separado",
+  "embalado",
+  "etiqueta_impressa",
+  "despachado",
+]);
+export const statusLoteEnum = pgEnum("status_lote", ["processando", "concluido", "erro"]);
+export const statusRecompraEnum = pgEnum("status_recompra", ["cotar", "comprado", "aguardando_entrega", "recebido"]);
+export const tipoRegistroPontoEnum = pgEnum("tipo_registro_ponto", ["entrada", "saida_almoco", "retorno_almoco", "saida"]);
+export const tipoPagamentoFuncionarioEnum = pgEnum("tipo_pagamento_funcionario", ["vale", "salario", "adiantamento", "bonus"]);
+export const statusPagamentoFuncionarioEnum = pgEnum("status_pagamento_funcionario", ["pendente", "pago", "cancelado"]);
+export const tipoFeriasEnum = pgEnum("tipo_ferias", ["ferias", "afastamento", "falta_justificada", "falta"]);
+export const statusFeriasEnum = pgEnum("status_ferias", ["solicitado", "aprovado", "rejeitado", "concluido"]);
+export const statusSolicitacaoValeEnum = pgEnum("status_solicitacao_vale", ["pendente", "aprovado", "rejeitado", "pago"]);
+export const statusAtestadoEnum = pgEnum("status_atestado", ["pendente", "aprovado", "rejeitado"]);
+export const statusReciboEnum = pgEnum("status_recibo", ["pendente", "enviado", "assinado", "arquivado"]);
+export const tipoPontoRegistroLegacyEnum = pgEnum("tipo_ponto_registro_legacy", ["entrada", "saida_almoco", "retorno_almoco", "saida_final"]);
+export const tipoIntegracaoEnum = pgEnum("tipo_integracao", ["marketplace", "erp", "logistica", "pagamento", "webhook"]);
+export const statusIntegracaoEnum = pgEnum("status_integracao", ["conectado", "desconectado", "erro", "pendente"]);
+export const statusLogIntegracaoEnum = pgEnum("status_log_integracao", ["sucesso", "erro", "aviso"]);
+export const statusContaPagarEnum = pgEnum("status_conta_pagar", ["pendente", "pago", "atrasado", "cancelado"]);
+export const statusContaReceberEnum = pgEnum("status_conta_receber", ["pendente", "recebido", "atrasado", "cancelado"]);
+export const statusApiKeyEnum = pgEnum("status_api_key", ["ativa", "revogada"]);
+
+// ─── USERS ────────────────────────────────────────────────────────────────────
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  openId: varchar("openId", { length: 64 }).unique(),
+  name: text("name"),
+  email: varchar("email", { length: 320 }),
+  // Auth própria
+  username: varchar("username", { length: 64 }).unique(),
+  senhaHash: varchar("senhaHash", { length: 255 }),
+  loginMethod: varchar("loginMethod", { length: 64 }),
+  // Perfil e acesso
+  role: roleEnum("role").default("user").notNull(),
+  perfilAcesso: perfilAcessoEnum("perfilAcesso").default("auxiliar").notNull(),
+  modulosAcesso: jsonb("modulosAcesso").$type<string[]>(),
+  // Dados de RH
+  salarioBase: decimal("salarioBase", { precision: 10, scale: 2 }).default("0.00"),
+  tipoSalario: tipoSalarioEnum("tipoSalario").default("mensal"),
+  diaVale: integer("diaVale").default(20),
+  // Status
+  ativo: boolean("ativo").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+});
+
+export type User = typeof users.$inferSelect;
+export type InsertUser = typeof users.$inferInsert;
+
+// ─── FORNECEDORES ─────────────────────────────────────────────────────────────
+export const fornecedores = pgTable("fornecedores", {
+  id: serial("id").primaryKey(),
+  nome: varchar("nome", { length: 255 }).notNull(),
+  cnpjCpf: varchar("cnpjCpf", { length: 20 }),
+  contato: varchar("contato", { length: 100 }),
+  whatsapp: varchar("whatsapp", { length: 20 }),
+  email: varchar("email", { length: 320 }),
+  prazoMedioDias: integer("prazoMedioDias").default(0),
+  condicoesPagamento: text("condicoesPagamento"),
+  observacoes: text("observacoes"),
+  ativo: boolean("ativo").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Fornecedor = typeof fornecedores.$inferSelect;
+export type InsertFornecedor = typeof fornecedores.$inferInsert;
+
+// ─── PRODUTOS ─────────────────────────────────────────────────────────────────
+export const produtos = pgTable("produtos", {
+  id: serial("id").primaryKey(),
+  codigoInterno: varchar("codigoInterno", { length: 50 }).notNull().unique(),
+  sku: varchar("sku", { length: 100 }),
+  nome: varchar("nome", { length: 255 }).notNull(),
+  descricao: text("descricao"),
+  fotoUrl: text("fotoUrl"),
+  fotoKey: text("fotoKey"),
+  localizacaoEstoque: varchar("localizacaoEstoque", { length: 100 }),
+  custoMedio: decimal("custoMedio", { precision: 10, scale: 2 }).default("0.00"),
+  fornecedorId: integer("fornecedorId"),
+  embalagemRecomendada: varchar("embalagemRecomendada", { length: 100 }),
+  observacoesOperacionais: text("observacoesOperacionais"),
+  isKit: boolean("isKit").default(false).notNull(),
+  isEmbalagem: boolean("isEmbalagem").default(false).notNull(),
+  isInsumo: boolean("isInsumo").default(false).notNull(),
+  ativo: boolean("ativo").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+  custoProduto: decimal("custoProduto", { precision: 10, scale: 2 }).default("0.00"),
+  custoInsumos: decimal("custoInsumos", { precision: 10, scale: 2 }).default("0.00"),
+  custoOutros: decimal("custoOutros", { precision: 10, scale: 2 }).default("0.00"),
+  precoVenda: decimal("precoVenda", { precision: 10, scale: 2 }).default("0.00"),
+});
+
+export type Produto = typeof produtos.$inferSelect;
+export type InsertProduto = typeof produtos.$inferInsert;
+
+// ─── KITS (componentes de um SKU kit) ─────────────────────────────────────────
+export const kitComponentes = pgTable("kit_componentes", {
+  id: serial("id").primaryKey(),
+  kitProdutoId: integer("kitProdutoId").notNull(),
+  componenteProdutoId: integer("componenteProdutoId").notNull(),
+  quantidade: integer("quantidade").default(1).notNull(),
+});
+
+export type KitComponente = typeof kitComponentes.$inferSelect;
+export type InsertKitComponente = typeof kitComponentes.$inferInsert;
+
+// ─── ESTOQUE ──────────────────────────────────────────────────────────────────
+export const estoque = pgTable("estoque", {
+  id: serial("id").primaryKey(),
+  produtoId: integer("produtoId").notNull().unique(),
+  quantidadeDisponivel: integer("quantidadeDisponivel").default(0).notNull(),
+  quantidadeMinima: integer("quantidadeMinima").default(0).notNull(),
+  quantidadeComprometida: integer("quantidadeComprometida").default(0).notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Estoque = typeof estoque.$inferSelect;
+export type InsertEstoque = typeof estoque.$inferInsert;
+
+// ─── MOVIMENTAÇÕES DE ESTOQUE ─────────────────────────────────────────────────
+export const movimentacoesEstoque = pgTable("movimentacoes_estoque", {
+  id: serial("id").primaryKey(),
+  produtoId: integer("produtoId").notNull(),
+  tipo: tipoMovimentacaoEnum("tipo").notNull(),
+  quantidade: integer("quantidade").notNull(),
+  referenciaPedido: varchar("referenciaPedido", { length: 100 }),
+  usuarioId: integer("usuarioId"),
+  motivo: text("motivo"),
+  dataHora: timestamp("dataHora").defaultNow().notNull(),
+});
+
+export type MovimentacaoEstoque = typeof movimentacoesEstoque.$inferSelect;
+export type InsertMovimentacaoEstoque = typeof movimentacoesEstoque.$inferInsert;
+
+// ─── PEDIDOS ──────────────────────────────────────────────────────────────────
+export const pedidos = pgTable("pedidos", {
+  id: serial("id").primaryKey(),
+  numeroPedido: varchar("numeroPedido", { length: 100 }).notNull(),
+  numeroRastreio: varchar("numeroRastreio", { length: 100 }),
+  clienteNome: varchar("clienteNome", { length: 255 }),
+  clienteEndereco: text("clienteEndereco"),
+  plataforma: plataformaEnum("plataforma").default("shopee").notNull(),
+  status: statusPedidoEnum("status").default("em_separacao").notNull(),
+  loteEtiquetaId: integer("loteEtiquetaId"),
+  usuarioEmbaloId: integer("usuarioEmbaloId"),
+  dataEmbalo: timestamp("dataEmbalo"),
+  dataDespacho: timestamp("dataDespacho"),
+  skuPrincipal: varchar("skuPrincipal", { length: 200 }),
+  observacoes: text("observacoes"),
+  dadosExtras: jsonb("dadosExtras"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Pedido = typeof pedidos.$inferSelect;
+export type InsertPedido = typeof pedidos.$inferInsert;
+
+// ─── ITENS DO PEDIDO ──────────────────────────────────────────────────────────
+export const itensPedido = pgTable("itens_pedido", {
+  id: serial("id").primaryKey(),
+  pedidoId: integer("pedidoId").notNull(),
+  produtoId: integer("produtoId"),
+  skuAnuncio: varchar("skuAnuncio", { length: 100 }),
+  nomeProduto: varchar("nomeProduto", { length: 255 }),
+  quantidade: integer("quantidade").default(1).notNull(),
+  precoUnitario: decimal("precoUnitario", { precision: 10, scale: 2 }),
+});
+
+export type ItemPedido = typeof itensPedido.$inferSelect;
+export type InsertItemPedido = typeof itensPedido.$inferInsert;
+
+// ─── LOTES DE ETIQUETAS ───────────────────────────────────────────────────────
+export const lotesEtiquetas = pgTable("lotes_etiquetas", {
+  id: serial("id").primaryKey(),
+  nomeArquivoExcel: varchar("nomeArquivoExcel", { length: 255 }),
+  arquivosZpl: jsonb("arquivosZpl"),
+  totalPedidos: integer("totalPedidos").default(0).notNull(),
+  pedidosProcessados: integer("pedidosProcessados").default(0).notNull(),
+  pedidosIgnorados: integer("pedidosIgnorados").default(0).notNull(),
+  pdfUrl: text("pdfUrl"),
+  pdfKey: text("pdfKey"),
+  logDivergencias: jsonb("logDivergencias"),
+  status: statusLoteEnum("status").default("processando").notNull(),
+  usuarioId: integer("usuarioId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type LoteEtiqueta = typeof lotesEtiquetas.$inferSelect;
+export type InsertLoteEtiqueta = typeof lotesEtiquetas.$inferInsert;
+
+// ─── RECOMPRAS ────────────────────────────────────────────────────────────────
+export const recompras = pgTable("recompras", {
+  id: serial("id").primaryKey(),
+  produtoId: integer("produtoId").notNull(),
+  fornecedorId: integer("fornecedorId"),
+  quantidadeSugerida: integer("quantidadeSugerida").default(0).notNull(),
+  quantidadePedida: integer("quantidadePedida"),
+  custoUnitario: decimal("custoUnitario", { precision: 10, scale: 2 }),
+  status: statusRecompraEnum("status").default("cotar").notNull(),
+  previsaoRuptura: timestamp("previsaoRuptura"),
+  mediaVendasDia: decimal("mediaVendasDia", { precision: 10, scale: 2 }),
+  observacoes: text("observacoes"),
+  usuarioId: integer("usuarioId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Recompra = typeof recompras.$inferSelect;
+export type InsertRecompra = typeof recompras.$inferInsert;
+
+// ─── REGISTROS DE PONTO ───────────────────────────────────────────────────────
+export const registrosPonto = pgTable("registros_ponto", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  tipo: tipoRegistroPontoEnum("tipo").notNull(),
+  dataHora: timestamp("dataHora").defaultNow().notNull(),
+  observacao: text("observacao"),
+  aprovado: boolean("aprovado").default(true).notNull(),
+  aprovadoPorId: integer("aprovadoPorId"),
+  editadoPorAdmin: boolean("editadoPorAdmin").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type RegistroPonto = typeof registrosPonto.$inferSelect;
+export type InsertRegistroPonto = typeof registrosPonto.$inferInsert;
+
+// ─── PAGAMENTOS DE FUNCIONÁRIOS ───────────────────────────────────────────────
+export const pagamentosFuncionarios = pgTable("pagamentos_funcionarios", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  tipo: tipoPagamentoFuncionarioEnum("tipo").notNull(),
+  periodo: varchar("periodo", { length: 50 }), // ex: "2026-05" ou "Semana 19/05 a 25/05"
+  horasTrabalhadas: decimal("horasTrabalhadas", { precision: 6, scale: 2 }),
+  valorBruto: decimal("valorBruto", { precision: 10, scale: 2 }).notNull(),
+  descontos: decimal("descontos", { precision: 10, scale: 2 }).default("0.00"),
+  totalLiquido: decimal("totalLiquido", { precision: 10, scale: 2 }).notNull(),
+  dataPagamento: timestamp("dataPagamento").notNull(),
+  formaPagamento: varchar("formaPagamento", { length: 50 }).default("PIX"),
+  observacoes: text("observacoes"),
+  status: statusPagamentoFuncionarioEnum("status").default("pendente").notNull(),
+  registradoPorId: integer("registradoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type PagamentoFuncionario = typeof pagamentosFuncionarios.$inferSelect;
+export type InsertPagamentoFuncionario = typeof pagamentosFuncionarios.$inferInsert;
+
+// ─── FÉRIAS ───────────────────────────────────────────────────────────────────
+export const ferias = pgTable("ferias", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  dataInicio: timestamp("dataInicio").notNull(),
+  dataFim: timestamp("dataFim").notNull(),
+  diasTotal: integer("diasTotal").notNull(),
+  tipo: tipoFeriasEnum("tipo").default("ferias").notNull(),
+  status: statusFeriasEnum("status").default("solicitado").notNull(),
+  observacao: text("observacao"),
+  aprovadoPorId: integer("aprovadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Ferias = typeof ferias.$inferSelect;
+export type InsertFerias = typeof ferias.$inferInsert;
+
+// ─── SOLICITAÇÕES DE VALE (legado — mantido para compatibilidade) ──────────────
+export const solicitacoesVale = pgTable("solicitacoes_vale", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  valor: decimal("valor", { precision: 10, scale: 2 }).notNull(),
+  motivo: text("motivo"),
+  status: statusSolicitacaoValeEnum("status").default("pendente").notNull(),
+  aprovadoPorId: integer("aprovadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type SolicitacaoVale = typeof solicitacoesVale.$inferSelect;
+export type InsertSolicitacaoVale = typeof solicitacoesVale.$inferInsert;
+
+// ─── ATESTADOS ────────────────────────────────────────────────────────────────
+export const atestados = pgTable("atestados", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  arquivoUrl: text("arquivoUrl"),
+  arquivoKey: text("arquivoKey"),
+  dataInicio: timestamp("dataInicio").notNull(),
+  dataFim: timestamp("dataFim"),
+  diasAfastamento: integer("diasAfastamento").default(1).notNull(),
+  observacoes: text("observacoes"),
+  status: statusAtestadoEnum("status").default("pendente").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Atestado = typeof atestados.$inferSelect;
+export type InsertAtestado = typeof atestados.$inferInsert;
+
+// ─── RECIBOS DE PAGAMENTO ─────────────────────────────────────────────────────
+export const recibos = pgTable("recibos", {
+  id: serial("id").primaryKey(),
+  favorecidoNome: varchar("favorecidoNome", { length: 255 }).notNull(),
+  favorecidoCpf: varchar("favorecidoCpf", { length: 20 }),
+  favorecidoEndereco: text("favorecidoEndereco"),
+  favorecidoTelefone: varchar("favorecidoTelefone", { length: 20 }),
+  itens: jsonb("itens").notNull(),
+  totalBruto: decimal("totalBruto", { precision: 10, scale: 2 }).notNull(),
+  descontos: decimal("descontos", { precision: 10, scale: 2 }).default("0.00"),
+  totalLiquido: decimal("totalLiquido", { precision: 10, scale: 2 }).notNull(),
+  dataPagamento: timestamp("dataPagamento").notNull(),
+  periodoReferencia: varchar("periodoReferencia", { length: 100 }),
+  formaPagamento: varchar("formaPagamento", { length: 50 }).default("PIX"),
+  observacoes: text("observacoes"),
+  pdfUrl: text("pdfUrl"),
+  pdfKey: text("pdfKey"),
+  assinadoUrl: text("assinadoUrl"),
+  assinadoKey: text("assinadoKey"),
+  status: statusReciboEnum("status").default("pendente").notNull(),
+  usuarioId: integer("usuarioId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Recibo = typeof recibos.$inferSelect;
+export type InsertRecibo = typeof recibos.$inferInsert;
+
+// ─── PONTO REGISTROS (legado — mantido para compatibilidade) ──────────────────
+export const pontoRegistros = pgTable("ponto_registros", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  tipo: tipoPontoRegistroLegacyEnum("tipo").notNull(),
+  dataHora: timestamp("dataHora").defaultNow().notNull(),
+  observacao: text("observacao"),
+  aprovado: boolean("aprovado").default(false).notNull(),
+  aprovadoPorId: integer("aprovadoPorId"),
+});
+
+export type PontoRegistro = typeof pontoRegistros.$inferSelect;
+export type InsertPontoRegistro = typeof pontoRegistros.$inferInsert;
+
+// ─── INTEGRAÇÕES (Marketplaces, ERPs, Logística, Webhooks) ───────────────────
+export const integracoes = pgTable("integracoes", {
+  id: serial("id").primaryKey(),
+  nome: varchar("nome", { length: 150 }).notNull(),
+  tipo: tipoIntegracaoEnum("tipo").default("marketplace").notNull(),
+  provedor: varchar("provedor", { length: 100 }).notNull(), // shopee, tiktok_shop, mercado_livre, bling, tiny, correios, custom...
+  status: statusIntegracaoEnum("status").default("pendente").notNull(),
+  chaveApi: varchar("chaveApi", { length: 255 }),
+  chaveSecreta: varchar("chaveSecreta", { length: 255 }),
+  shopId: varchar("shopId", { length: 100 }),
+  webhookUrl: text("webhookUrl"),
+  sincronizacaoAutomatica: boolean("sincronizacaoAutomatica").default(true).notNull(),
+  intervaloSincMinutos: integer("intervaloSincMinutos").default(30),
+  ultimaSincronizacao: timestamp("ultimaSincronizacao"),
+  ativo: boolean("ativo").default(true).notNull(),
+  observacoes: text("observacoes"),
+  criadoPorId: integer("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type Integracao = typeof integracoes.$inferSelect;
+export type InsertIntegracao = typeof integracoes.$inferInsert;
+
+// ─── LOGS DE INTEGRAÇÃO ───────────────────────────────────────────────────────
+export const logsIntegracao = pgTable("logs_integracao", {
+  id: serial("id").primaryKey(),
+  integracaoId: integer("integracaoId").notNull(),
+  evento: varchar("evento", { length: 150 }).notNull(),
+  status: statusLogIntegracaoEnum("status").default("sucesso").notNull(),
+  mensagem: text("mensagem"),
+  registrosProcessados: integer("registrosProcessados").default(0),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type LogIntegracao = typeof logsIntegracao.$inferSelect;
+export type InsertLogIntegracao = typeof logsIntegracao.$inferInsert;
+
+// ─── FINANCEIRO: CONTAS A PAGAR ───────────────────────────────────────────────
+export const contasPagar = pgTable("contas_pagar", {
+  id: serial("id").primaryKey(),
+  descricao: varchar("descricao", { length: 255 }).notNull(),
+  categoria: varchar("categoria", { length: 100 }).default("Geral").notNull(),
+  fornecedorId: integer("fornecedorId"),
+  valor: decimal("valor", { precision: 10, scale: 2 }).notNull(),
+  dataVencimento: timestamp("dataVencimento").notNull(),
+  dataPagamento: timestamp("dataPagamento"),
+  status: statusContaPagarEnum("status").default("pendente").notNull(),
+  formaPagamento: varchar("formaPagamento", { length: 50 }),
+  recorrente: boolean("recorrente").default(false).notNull(),
+  observacoes: text("observacoes"),
+  criadoPorId: integer("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ContaPagar = typeof contasPagar.$inferSelect;
+export type InsertContaPagar = typeof contasPagar.$inferInsert;
+
+// ─── FINANCEIRO: CONTAS A RECEBER ─────────────────────────────────────────────
+export const contasReceber = pgTable("contas_receber", {
+  id: serial("id").primaryKey(),
+  descricao: varchar("descricao", { length: 255 }).notNull(),
+  categoria: varchar("categoria", { length: 100 }).default("Vendas").notNull(),
+  clienteNome: varchar("clienteNome", { length: 255 }),
+  pedidoId: integer("pedidoId"),
+  valor: decimal("valor", { precision: 10, scale: 2 }).notNull(),
+  dataVencimento: timestamp("dataVencimento").notNull(),
+  dataRecebimento: timestamp("dataRecebimento"),
+  status: statusContaReceberEnum("status").default("pendente").notNull(),
+  formaRecebimento: varchar("formaRecebimento", { length: 50 }),
+  observacoes: text("observacoes"),
+  criadoPorId: integer("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ContaReceber = typeof contasReceber.$inferSelect;
+export type InsertContaReceber = typeof contasReceber.$inferInsert;
+
+// ─── API: CHAVES DE ACESSO ─────────────────────────────────────────────────────
+export const apiKeys = pgTable("api_keys", {
+  id: serial("id").primaryKey(),
+  nome: varchar("nome", { length: 150 }).notNull(),
+  chavePrefix: varchar("chavePrefix", { length: 20 }).notNull(),
+  chaveHash: varchar("chaveHash", { length: 255 }).notNull(),
+  permissoes: jsonb("permissoes").$type<string[]>(),
+  status: statusApiKeyEnum("status").default("ativa").notNull(),
+  ultimoUsoEm: timestamp("ultimoUsoEm"),
+  expiraEm: timestamp("expiraEm"),
+  criadoPorId: integer("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type InsertApiKey = typeof apiKeys.$inferInsert;
+
+// ─── API: LOG DE REQUISIÇÕES ───────────────────────────────────────────────────
+export const apiLogs = pgTable("api_logs", {
+  id: serial("id").primaryKey(),
+  apiKeyId: integer("apiKeyId"),
+  endpoint: varchar("endpoint", { length: 255 }).notNull(),
+  metodo: varchar("metodo", { length: 10 }).default("GET").notNull(),
+  statusCode: integer("statusCode").default(200).notNull(),
+  tempoRespostaMs: integer("tempoRespostaMs").default(0).notNull(),
+  ip: varchar("ip", { length: 45 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ApiLog = typeof apiLogs.$inferSelect;
+export type InsertApiLog = typeof apiLogs.$inferInsert;

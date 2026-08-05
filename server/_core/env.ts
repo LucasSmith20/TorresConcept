@@ -1,0 +1,23 @@
+export const ENV = {
+  // Arbitrary app identifier embedded in the session JWT payload.
+  appId: process.env.APP_ID ?? "torres-concept",
+  // Secret used to sign/verify session JWTs. MUST be set in production.
+  jwtSecret: process.env.JWT_SECRET ?? "",
+  // Postgres connection string (Supabase, Neon, Railway, etc.)
+  databaseUrl: process.env.DATABASE_URL ?? "",
+  isProduction: process.env.NODE_ENV === "production",
+  // Comma-separated list of allowed CORS origins for the deployed frontend
+  // (e.g. "https://torres-concept.vercel.app,https://app.torresconcept.com").
+  corsOrigins: (process.env.CORS_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
+  // S3-compatible object storage (works with Supabase Storage, AWS S3, R2, etc.)
+  s3: {
+    endpoint: process.env.S3_ENDPOINT ?? "",
+    region: process.env.S3_REGION ?? "auto",
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+    bucket: process.env.S3_BUCKET ?? "",
+    // Public base URL used to build download links (e.g. Supabase Storage
+    // public bucket URL: https://<project>.supabase.co/storage/v1/object/public/<bucket>)
+    publicUrl: process.env.S3_PUBLIC_URL ?? "",
+  },
+};

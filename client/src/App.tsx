@@ -1,0 +1,63 @@
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Route, Switch } from "wouter";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { ThemeProvider } from "./contexts/ThemeContext";
+import Dashboard from "./pages/Dashboard";
+import Etiquetas from "./pages/Etiquetas";
+import Expedicao from "./pages/Expedicao";
+import Estoque from "./pages/Estoque";
+import Produtos from "./pages/Produtos";
+import Recompras from "./pages/Recompras";
+import Ponto from "./pages/Ponto";
+import PontoAdmin from "./pages/PontoAdmin";
+import Fornecedores from "./pages/Fornecedores";
+import Recibos from "./pages/Recibos";
+import Usuarios from "./pages/Usuarios";
+import Pagamentos from "./pages/Pagamentos";
+import Integracoes from "./pages/Integracoes";
+import Financeiro from "./pages/Financeiro";
+import Api from "./pages/Api";
+import Login from "./pages/Login";
+import NotFound from "./pages/NotFound";
+import Home from "./pages/Home";
+
+function Router() {
+  return (
+    <Switch>
+      <Route path="/" component={Home} />
+      <Route path="/login" component={Login} />
+      <Route path="/dashboard" component={Dashboard} />
+      <Route path="/etiquetas" component={Etiquetas} />
+      <Route path="/expedicao" component={Expedicao} />
+      <Route path="/produtos" component={Produtos} />
+      <Route path="/estoque" component={Estoque} />
+      <Route path="/recompras" component={Recompras} />
+      <Route path="/ponto" component={Ponto} />
+      <Route path="/ponto-admin" component={PontoAdmin} />
+      <Route path="/fornecedores" component={Fornecedores} />
+      <Route path="/recibos" component={Recibos} />
+      <Route path="/usuarios" component={Usuarios} />
+      <Route path="/pagamentos" component={Pagamentos} />
+      <Route path="/integracoes" component={Integracoes} />
+      <Route path="/financeiro" component={Financeiro} />
+      <Route path="/api" component={Api} />
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function App() {
+  return (
+    <ErrorBoundary>
+      <ThemeProvider defaultTheme="dark">
+        <TooltipProvider>
+          <Toaster richColors position="top-right" />
+          <Router />
+        </TooltipProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}
+
+export default App;
