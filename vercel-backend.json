@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "buildCommand": "npm run build:server",
+  "installCommand": "npm install",
+  "functions": {
+    "api/index.ts": {
+      "runtime": "@vercel/node@3"
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/api/index" }
+  ]
+}
