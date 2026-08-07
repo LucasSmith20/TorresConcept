@@ -136,3 +136,6 @@ client/src/pages/ComponentShowcase.tsx
 # which syncs the schema directly and doesn't need migration files).
 drizzle/00*.sql
 drizzle/meta/
+
+.vercel
+.env*
