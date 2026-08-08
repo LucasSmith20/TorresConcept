@@ -26,24 +26,30 @@ import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { modulosVisiveisParaUsuario } from "@/lib/modulos";
 
 interface NavItem {
   href: string;
   label: string;
   icon: typeof Home;
+  // Bloqueia o item a admins, independente de modulosAcesso (usado nas
+  // áreas sensíveis: financeiro, integrações, usuários, etc.)
   adminOnly?: boolean;
+  // Chave em MODULOS_CONFIGURAVEIS (client/src/lib/modulos.ts). Itens sem
+  // `modulo` e sem `adminOnly` ficam sempre visíveis para qualquer logado.
+  modulo?: string;
 }
 
 const navGroups: { section: string; items: NavItem[] }[] = [
   {
     section: "Operação",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: Home },
-      { href: "/etiquetas", label: "Etiquetas", icon: Tag },
-      { href: "/expedicao", label: "Expedição", icon: Truck },
-      { href: "/produtos", label: "Produtos", icon: Box },
-      { href: "/estoque", label: "Estoque", icon: PackageCheck },
-      { href: "/recompras", label: "Recompras", icon: RefreshCw },
+      { href: "/dashboard", label: "Dashboard", icon: Home, modulo: "dashboard" },
+      { href: "/etiquetas", label: "Etiquetas", icon: Tag, modulo: "etiquetas" },
+      { href: "/expedicao", label: "Expedição", icon: Truck, modulo: "expedicao" },
+      { href: "/produtos", label: "Produtos", icon: Box, modulo: "produtos" },
+      { href: "/estoque", label: "Estoque", icon: PackageCheck, modulo: "estoque" },
+      { href: "/recompras", label: "Recompras", icon: RefreshCw, modulo: "recompras" },
     ],
   },
   {
@@ -64,7 +70,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
   {
     section: "Equipa",
     items: [
-      { href: "/ponto", label: "Meu Ponto", icon: Clock },
+      { href: "/ponto", label: "Meu Ponto", icon: Clock, modulo: "ponto" },
       { href: "/ponto-admin", label: "Ponto (Admin)", icon: BarChart3, adminOnly: true },
       { href: "/usuarios", label: "Usuários", icon: Users, adminOnly: true },
     ],
@@ -72,8 +78,8 @@ const navGroups: { section: string; items: NavItem[] }[] = [
   {
     section: "Cadastros",
     items: [
-      { href: "/fornecedores", label: "Fornecedores", icon: ShoppingBag },
-      { href: "/recibos", label: "Recibos", icon: FileText },
+      { href: "/fornecedores", label: "Fornecedores", icon: ShoppingBag, modulo: "fornecedores" },
+      { href: "/recibos", label: "Recibos", icon: FileText, modulo: "recibos" },
     ],
   },
 ];
@@ -110,6 +116,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
   }
 
   const initials = user?.name?.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() ?? "TC";
+  const modulosVisiveis = modulosVisiveisParaUsuario(user);
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
@@ -159,7 +166,11 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-4">
           {navGroups.map((group) => {
-            const items = group.items.filter((item) => !item.adminOnly || user?.role === "admin");
+            const items = group.items.filter((item) => {
+              if (item.adminOnly) return user?.role === "admin";
+              if (item.modulo) return modulosVisiveis.includes(item.modulo);
+              return true;
+            });
             if (items.length === 0) return null;
             return (
               <div key={group.section} className="space-y-1">
@@ -203,7 +214,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium text-sidebar-foreground truncate">{user?.name ?? "Utilizador"}</p>
-                <p className="text-[10px] text-sidebar-foreground/50 truncate capitalize">{(user as any)?.perfil ?? "operador"}</p>
+                <p className="text-[10px] text-sidebar-foreground/50 truncate capitalize">{user?.perfilAcesso ?? "operador"}</p>
               </div>
               <button
                 onClick={() => logoutMutation.mutate()}

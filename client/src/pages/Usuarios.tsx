@@ -20,10 +20,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { Plus, Pencil, UserCheck, UserX } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
+import { MODULOS_CONFIGURAVEIS, DEFAULT_MODULOS_POR_PERFIL } from "@/lib/modulos";
 
 const PERFIS = [
   { value: "admin", label: "Administrador" },
@@ -45,6 +47,7 @@ type UserForm = {
   password: string;
   role: "user" | "admin";
   perfilAcesso: "admin" | "auxiliar" | "freelance" | "domestica";
+  modulosAcesso: string[];
   salarioBase: string;
   tipoSalario: "mensal" | "semanal" | "diario" | "hora";
   diaVale: number;
@@ -57,6 +60,7 @@ const defaultForm: UserForm = {
   password: "",
   role: "user",
   perfilAcesso: "auxiliar",
+  modulosAcesso: DEFAULT_MODULOS_POR_PERFIL.auxiliar,
   salarioBase: "",
   tipoSalario: "mensal",
   diaVale: 20,
@@ -119,6 +123,9 @@ export default function Usuarios() {
       password: "",
       role: u.role as "user" | "admin",
       perfilAcesso: (u.perfilAcesso ?? "auxiliar") as UserForm["perfilAcesso"],
+      modulosAcesso: (u.modulosAcesso && u.modulosAcesso.length > 0)
+        ? u.modulosAcesso
+        : DEFAULT_MODULOS_POR_PERFIL[u.perfilAcesso ?? "auxiliar"],
       salarioBase: u.salarioBase ?? "",
       tipoSalario: (u.tipoSalario ?? "mensal") as UserForm["tipoSalario"],
       diaVale: u.diaVale ?? 20,
@@ -138,6 +145,7 @@ export default function Usuarios() {
         name: form.name,
         role: form.role,
         perfilAcesso: form.perfilAcesso,
+        modulosAcesso: form.modulosAcesso,
         salarioBase: form.salarioBase || undefined,
         tipoSalario: form.tipoSalario,
         diaVale: form.diaVale,
@@ -152,6 +160,7 @@ export default function Usuarios() {
         password: form.password,
         role: form.role,
         perfilAcesso: form.perfilAcesso,
+        modulosAcesso: form.modulosAcesso,
         salarioBase: form.salarioBase || undefined,
         tipoSalario: form.tipoSalario,
         diaVale: form.diaVale,
@@ -289,7 +298,16 @@ export default function Usuarios() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label>Perfil de Acesso</Label>
-                <Select value={form.perfilAcesso} onValueChange={(v) => setForm({ ...form, perfilAcesso: v as UserForm["perfilAcesso"] })}>
+                <Select
+                  value={form.perfilAcesso}
+                  onValueChange={(v) =>
+                    setForm({
+                      ...form,
+                      perfilAcesso: v as UserForm["perfilAcesso"],
+                      modulosAcesso: DEFAULT_MODULOS_POR_PERFIL[v] ?? [],
+                    })
+                  }
+                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
@@ -344,6 +362,33 @@ export default function Usuarios() {
                 />
               </div>
             </div>
+
+            {form.role !== "admin" && (
+              <div className="space-y-1.5">
+                <Label>Módulos Liberados</Label>
+                <p className="text-xs text-muted-foreground -mt-1">
+                  Define o que aparece no menu deste colaborador. Financeiro, Integrações e Usuários continuam restritos a administradores, independente desta seleção.
+                </p>
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-border p-3">
+                  {MODULOS_CONFIGURAVEIS.map((m) => (
+                    <label key={m.key} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <Checkbox
+                        checked={form.modulosAcesso.includes(m.key)}
+                        onCheckedChange={(checked) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            modulosAcesso: checked
+                              ? [...prev.modulosAcesso, m.key]
+                              : prev.modulosAcesso.filter((k) => k !== m.key),
+                          }))
+                        }
+                      />
+                      {m.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {editingId && (
               <div className="flex items-center justify-between rounded-lg border border-border p-3">

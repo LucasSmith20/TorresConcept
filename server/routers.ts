@@ -116,7 +116,13 @@ import type { Produto } from "../drizzle/schema";
 
 // ─── AUTH ROUTER ──────────────────────────────────────────────────────────────
 const authRouter = router({
-  me: publicProcedure.query((opts) => opts.ctx.user),
+  me: publicProcedure.query((opts) => {
+    if (!opts.ctx.user) return null;
+    // Nunca devolver o hash da senha pro cliente — o `me` roda a cada
+    // carregamento de página, então isso vazava o hash pra todo mundo logado.
+    const { senhaHash: _senhaHash, ...safeUser } = opts.ctx.user;
+    return safeUser;
+  }),
   logout: publicProcedure.mutation(({ ctx }) => {
     const cookieOptions = getSessionCookieOptions(ctx.req);
     ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
