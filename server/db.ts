@@ -29,6 +29,9 @@ import {
   users,
   configuracaoFiscal,
   notasFiscais,
+  avaliacoesShopee,
+  configuracaoRespostasAvaliacao,
+  mensagensChat,
   type InsertApiKey,
   type InsertShopeeLoja,
   type InsertAtestado,
@@ -51,6 +54,9 @@ import {
   type InsertSolicitacaoVale,
   type InsertConfiguracaoFiscal,
   type InsertNotaFiscal,
+  type InsertAvaliacaoShopee,
+  type InsertConfiguracaoRespostasAvaliacao,
+  type InsertMensagemChat,
   type User,
 } from "../drizzle/schema";
 
@@ -1226,4 +1232,101 @@ export async function listNotasFiscais() {
     .leftJoin(pedidos, eq(notasFiscais.pedidoId, pedidos.id))
     .orderBy(desc(notasFiscais.createdAt))
     .limit(200);
+}
+
+// ─── AVALIAÇÕES SHOPEE (reputação) ─────────────────────────────────────────────
+
+export async function getAvaliacaoByCommentId(commentId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(avaliacoesShopee).where(eq(avaliacoesShopee.commentId, commentId)).limit(1);
+  return result[0];
+}
+
+export async function createAvaliacaoShopee(data: InsertAvaliacaoShopee) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(avaliacoesShopee).values(data);
+}
+
+export async function updateAvaliacaoShopee(id: number, data: Partial<InsertAvaliacaoShopee>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(avaliacoesShopee).set(data).where(eq(avaliacoesShopee.id, id));
+}
+
+export async function getAvaliacaoById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(avaliacoesShopee).where(eq(avaliacoesShopee.id, id)).limit(1);
+  return result[0];
+}
+
+export async function listAvaliacoes(filtro?: { respostaStatus?: string; notaMax?: number }) {
+  const db = await getDb();
+  if (!db) return [];
+  const conditions = [];
+  if (filtro?.respostaStatus) conditions.push(eq(avaliacoesShopee.respostaStatus, filtro.respostaStatus as typeof avaliacoesShopee.respostaStatus._.data));
+  if (filtro?.notaMax) conditions.push(lte(avaliacoesShopee.nota, filtro.notaMax));
+  const query = db.select().from(avaliacoesShopee).orderBy(desc(avaliacoesShopee.dataAvaliacao));
+  if (conditions.length > 0) return query.where(and(...conditions));
+  return query;
+}
+
+export async function getAvaliacoesStats() {
+  const db = await getDb();
+  if (!db) return { total: 0, media: 0, distribuicao: {}, pendentesResposta: 0 };
+  const todas = await db.select().from(avaliacoesShopee);
+  const total = todas.length;
+  const media = total > 0 ? todas.reduce((acc, a) => acc + a.nota, 0) / total : 0;
+  const distribuicao: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const a of todas) {
+    if (distribuicao[a.nota] !== undefined) distribuicao[a.nota]++;
+  }
+  const pendentesResposta = todas.filter((a) => a.respostaStatus === "pendente").length;
+  return { total, media, distribuicao, pendentesResposta };
+}
+
+export async function getConfiguracaoRespostasAvaliacao() {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(configuracaoRespostasAvaliacao).limit(1);
+  return result[0];
+}
+
+export async function upsertConfiguracaoRespostasAvaliacao(data: Partial<InsertConfiguracaoRespostasAvaliacao>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const existing = await getConfiguracaoRespostasAvaliacao();
+  if (existing) {
+    await db.update(configuracaoRespostasAvaliacao).set({ ...data, updatedAt: new Date() }).where(eq(configuracaoRespostasAvaliacao.id, existing.id));
+  } else {
+    await db.insert(configuracaoRespostasAvaliacao).values(data);
+  }
+}
+
+// ─── CHAT INTERNO ───────────────────────────────────────────────────────────────
+
+export async function listMensagensChat(limit = 100) {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db
+    .select({
+      id: mensagensChat.id,
+      usuarioId: mensagensChat.usuarioId,
+      mensagem: mensagensChat.mensagem,
+      createdAt: mensagensChat.createdAt,
+      usuarioNome: users.name,
+    })
+    .from(mensagensChat)
+    .leftJoin(users, eq(mensagensChat.usuarioId, users.id))
+    .orderBy(desc(mensagensChat.createdAt))
+    .limit(limit);
+  return rows.reverse();
+}
+
+export async function createMensagemChat(data: InsertMensagemChat) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(mensagensChat).values(data);
 }

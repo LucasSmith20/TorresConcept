@@ -241,3 +241,47 @@ export async function downloadShippingDocument(
     shipping_document_type: docType,
   });
 }
+
+// ─── PRODUCT: AVALIAÇÕES/COMENTÁRIOS DE COMPRADORES ───────────────────────────
+export interface ShopeeComment {
+  comment_id: string;
+  item_id?: number;
+  model_id?: number;
+  order_sn?: string;
+  comment?: string;
+  rating_star?: number;
+  create_time?: number;
+  buyer_username?: string;
+  comment_reply?: { reply?: string; hidden?: boolean; create_time?: number };
+}
+
+/** Busca uma página de avaliações/comentários dos compradores da loja (paginado por cursor). */
+export async function getComments(
+  shopId: string,
+  accessToken: string,
+  opts: { cursor?: string; pageSize?: number } = {}
+): Promise<{
+  response?: { item_comment_list?: ShopeeComment[]; more?: boolean; next_cursor?: string };
+  error?: string;
+  message?: string;
+}> {
+  return callShopApi("/api/v2/product/get_comment", shopId, accessToken, {
+    query: { cursor: opts.cursor ?? "", page_size: opts.pageSize ?? 50 },
+  });
+}
+
+/** Publica a resposta da loja a um ou mais comentários. */
+export async function replyComments(
+  shopId: string,
+  accessToken: string,
+  respostas: { comment_id: string; comment: string }[]
+): Promise<{
+  response?: { result_list?: { comment_id: string; success?: boolean; fail_error?: string; fail_message?: string }[] };
+  error?: string;
+  message?: string;
+}> {
+  return callShopApi("/api/v2/product/reply_comment", shopId, accessToken, {
+    method: "POST",
+    body: { comment_list: respostas },
+  });
+}

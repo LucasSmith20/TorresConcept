@@ -29,6 +29,7 @@ export const MODULOS_CONFIGURAVEIS: ModuloInfo[] = [
   { key: "estoque", label: "Estoque" },
   { key: "recompras", label: "Recompras" },
   { key: "ponto", label: "Meu Ponto" },
+  { key: "chat", label: "Chat da Equipa" },
   { key: "fornecedores", label: "Fornecedores" },
   { key: "recibos", label: "Recibos" },
 ];
@@ -39,11 +40,11 @@ export const DEFAULT_MODULOS_POR_PERFIL: Record<string, string[]> = {
   admin: MODULOS_CONFIGURAVEIS.map((m) => m.key),
   // Equipa de expedição/estoque no dia a dia: pedidos, etiquetas, estoque —
   // sem financeiro, integrações ou dados de outros colaboradores.
-  auxiliar: ["dashboard", "etiquetas", "expedicao", "produtos", "estoque", "recompras", "ponto", "fornecedores"],
+  auxiliar: ["dashboard", "etiquetas", "expedicao", "produtos", "estoque", "recompras", "ponto", "chat", "fornecedores"],
   // Freelancer pontual: só o essencial para separar e despachar pedidos.
-  freelance: ["dashboard", "etiquetas", "expedicao", "ponto"],
-  // Perfil doméstico: sem acesso operacional da loja, só o ponto dela mesma.
-  domestica: ["ponto"],
+  freelance: ["dashboard", "etiquetas", "expedicao", "ponto", "chat"],
+  // Perfil doméstico: sem acesso operacional da loja, só o ponto e o chat.
+  domestica: ["ponto", "chat"],
 };
 
 export function modulosVisiveisParaUsuario(user: { role?: string; perfilAcesso?: string | null; modulosAcesso?: string[] | null } | null | undefined): string[] {

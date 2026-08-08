@@ -580,3 +580,64 @@ export const notasFiscais = pgTable("notas_fiscais", {
 
 export type NotaFiscal = typeof notasFiscais.$inferSelect;
 export type InsertNotaFiscal = typeof notasFiscais.$inferInsert;
+
+// ─── AVALIAÇÕES SHOPEE (reputação) ─────────────────────────────────────────────
+export const statusRespostaAvaliacaoEnum = pgEnum("status_resposta_avaliacao", [
+  "sem_resposta", // ainda não gerou sugestão (ou não precisa, se não houver template)
+  "pendente", // sugestão gerada, aguardando revisão do admin
+  "enviada", // resposta publicada na Shopee
+  "dispensada", // admin decidiu não responder
+]);
+
+export const avaliacoesShopee = pgTable("avaliacoes_shopee", {
+  id: serial("id").primaryKey(),
+  shopId: varchar("shopId", { length: 50 }).notNull(),
+  commentId: varchar("commentId", { length: 100 }).notNull().unique(),
+  orderSn: varchar("orderSn", { length: 100 }),
+  itemId: varchar("itemId", { length: 50 }),
+  nomeProduto: varchar("nomeProduto", { length: 255 }),
+  compradorUsername: varchar("compradorUsername", { length: 100 }),
+  nota: integer("nota").notNull(),
+  comentario: text("comentario"),
+  respostaSugerida: text("respostaSugerida"),
+  respostaStatus: statusRespostaAvaliacaoEnum("respostaStatus").default("sem_resposta").notNull(),
+  respostaLoja: text("respostaLoja"),
+  respostaEnviadaEm: timestamp("respostaEnviadaEm"),
+  respostaEnviadaPorId: integer("respostaEnviadaPorId"),
+  dataAvaliacao: timestamp("dataAvaliacao"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type AvaliacaoShopee = typeof avaliacoesShopee.$inferSelect;
+export type InsertAvaliacaoShopee = typeof avaliacoesShopee.$inferInsert;
+
+// ─── MODELOS DE RESPOSTA AUTOMÁTICA (configuração única) ───────────────────────
+export const configuracaoRespostasAvaliacao = pgTable("configuracao_respostas_avaliacao", {
+  id: serial("id").primaryKey(),
+  ativo: boolean("ativo").default(true).notNull(),
+  // Placeholders suportados: {cliente} e {produto}
+  templatePositivo: text("templatePositivo").default(
+    "Olá {cliente}! Muito obrigado pela sua avaliação e por escolher a Torres Concept 💛 Ficamos muito felizes que tenha gostado do(a) {produto}. Esperamos vê-lo(a) novamente em breve!"
+  ),
+  templateNeutro: text("templateNeutro").default(
+    "Olá {cliente}, obrigado pelo seu feedback sobre o(a) {produto}! Se tiver qualquer dúvida ou sugestão, estamos à disposição para ajudar."
+  ),
+  templateNegativo: text("templateNegativo").default(
+    "Olá {cliente}, sentimos muito que sua experiência com o(a) {produto} não tenha sido a melhor. Queremos resolver isso — por favor, entre em contato conosco pelo chat da Shopee para que possamos ajudar."
+  ),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ConfiguracaoRespostasAvaliacao = typeof configuracaoRespostasAvaliacao.$inferSelect;
+export type InsertConfiguracaoRespostasAvaliacao = typeof configuracaoRespostasAvaliacao.$inferInsert;
+
+// ─── CHAT INTERNO (canal único, dono + expedição) ──────────────────────────────
+export const mensagensChat = pgTable("mensagens_chat", {
+  id: serial("id").primaryKey(),
+  usuarioId: integer("usuarioId").notNull(),
+  mensagem: text("mensagem").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type MensagemChat = typeof mensagensChat.$inferSelect;
+export type InsertMensagemChat = typeof mensagensChat.$inferInsert;

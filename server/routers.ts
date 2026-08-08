@@ -98,15 +98,24 @@ import {
   getNotaFiscalById,
   getNotasFiscaisByPedidoId,
   listNotasFiscais,
+  listAvaliacoes,
+  getAvaliacoesStats,
+  getAvaliacaoById,
+  updateAvaliacaoShopee,
+  getConfiguracaoRespostasAvaliacao,
+  upsertConfiguracaoRespostasAvaliacao,
+  listMensagensChat,
+  createMensagemChat,
 } from "./db";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas, gerarEtiquetasViaApiShopee, type PedidoParaEtiquetaApi } from "./labelGenerator";
-import { syncProdutosShopee, syncPedidosShopee } from "./shopee/sync";
+import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee } from "./shopee/sync";
 import {
   createShippingDocument,
   getShippingDocumentResult,
   downloadShippingDocument,
+  replyComments,
   type ShippingDocOrderRef,
 } from "./shopee/client";
 import { getOrCreateIntegracaoShopee } from "./db";
@@ -1442,6 +1451,116 @@ const nfeRouter = router({
     }),
 });
 
+// ─── AVALIAÇÕES SHOPEE (reputação) ─────────────────────────────────────────────
+const avaliacoesRouter = router({
+  listar: protectedProcedure
+    .input(z.object({ respostaStatus: z.string().optional(), notaMax: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return listAvaliacoes(input);
+    }),
+  stats: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+    return getAvaliacoesStats();
+  }),
+  sincronizar: protectedProcedure
+    .input(z.object({ shopId: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      const integracao = await getOrCreateIntegracaoShopee();
+      try {
+        const result = await syncAvaliacoesShopee(input.shopId);
+        await registrarLogIntegracao({
+          integracaoId: integracao.id,
+          evento: `Sincronização de avaliações (loja ${input.shopId})`,
+          status: "sucesso",
+          mensagem: `${result.novos} avaliação(ões) nova(s) em ${result.paginas} página(s).`,
+          registrosProcessados: result.novos,
+        });
+        return result;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await registrarLogIntegracao({
+          integracaoId: integracao.id,
+          evento: `Sincronização de avaliações (loja ${input.shopId})`,
+          status: "erro",
+          mensagem: msg,
+          registrosProcessados: 0,
+        });
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+      }
+    }),
+  responder: protectedProcedure
+    .input(z.object({ id: z.number(), texto: z.string().min(1).max(1000) }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      const avaliacao = await getAvaliacaoById(input.id);
+      if (!avaliacao) throw new TRPCError({ code: "NOT_FOUND" });
+      const loja = await getShopeeLojaByShopId(avaliacao.shopId);
+      if (!loja) throw new TRPCError({ code: "BAD_REQUEST", message: "Loja Shopee não conectada." });
+
+      const resp = await replyComments(avaliacao.shopId, loja.accessToken, [
+        { comment_id: avaliacao.commentId, comment: input.texto },
+      ]);
+      if (resp.error) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: resp.message ?? resp.error });
+      }
+      const resultado = resp.response?.result_list?.[0];
+      if (resultado && resultado.success === false) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: resultado.fail_message ?? resultado.fail_error ?? "Shopee recusou a resposta.",
+        });
+      }
+
+      await updateAvaliacaoShopee(input.id, {
+        respostaStatus: "enviada",
+        respostaLoja: input.texto,
+        respostaEnviadaEm: new Date(),
+        respostaEnviadaPorId: ctx.user.id,
+      });
+      return getAvaliacaoById(input.id);
+    }),
+  dispensar: protectedProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      await updateAvaliacaoShopee(input.id, { respostaStatus: "dispensada" });
+      return { success: true };
+    }),
+  configuracaoRespostas: router({
+    get: protectedProcedure.query(async ({ ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getConfiguracaoRespostasAvaliacao();
+    }),
+    salvar: protectedProcedure
+      .input(z.object({
+        ativo: z.boolean().optional(),
+        templatePositivo: z.string().optional(),
+        templateNeutro: z.string().optional(),
+        templateNegativo: z.string().optional(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        await upsertConfiguracaoRespostasAvaliacao(input);
+        return { success: true };
+      }),
+  }),
+});
+
+// ─── CHAT INTERNO ───────────────────────────────────────────────────────────────
+const chatRouter = router({
+  listar: protectedProcedure.query(async () => {
+    return listMensagensChat();
+  }),
+  enviar: protectedProcedure
+    .input(z.object({ mensagem: z.string().min(1).max(2000) }))
+    .mutation(async ({ input, ctx }) => {
+      await createMensagemChat({ usuarioId: ctx.user.id, mensagem: input.mensagem });
+      return { success: true };
+    }),
+});
+
 // ─── FINANCEIRO ROUTER ─────────────────────────────────────────────────────────
 const financeiroRouter = router({
   resumo: protectedProcedure.query(async () => {
@@ -1622,6 +1741,8 @@ export const appRouter = router({
   financeiro: financeiroRouter,
   api: apiRouter,
   nfe: nfeRouter,
+  avaliacoes: avaliacoesRouter,
+  chat: chatRouter,
 });
 
 export type AppRouter = typeof appRouter;

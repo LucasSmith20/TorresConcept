@@ -16,10 +16,12 @@ import {
   Receipt,
   RefreshCw,
   ShoppingBag,
+  Star,
   Tag,
   Truck,
   Users,
   Menu,
+  MessageCircle,
   Wallet,
 } from "lucide-react";
 import { useState } from "react";
@@ -64,6 +66,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
     section: "Plataforma",
     items: [
       { href: "/integracoes", label: "Integrações", icon: Plug, adminOnly: true },
+      { href: "/reputacao", label: "Reputação", icon: Star, adminOnly: true },
       { href: "/api", label: "API", icon: Code2, adminOnly: true },
     ],
   },
@@ -71,6 +74,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
     section: "Equipa",
     items: [
       { href: "/ponto", label: "Meu Ponto", icon: Clock, modulo: "ponto" },
+      { href: "/chat", label: "Chat da Equipa", icon: MessageCircle, modulo: "chat" },
       { href: "/ponto-admin", label: "Ponto (Admin)", icon: BarChart3, adminOnly: true },
       { href: "/usuarios", label: "Usuários", icon: Users, adminOnly: true },
     ],

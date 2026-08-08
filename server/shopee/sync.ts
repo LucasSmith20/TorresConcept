@@ -1,4 +1,4 @@
-import { callShopApi } from "./client";
+import { callShopApi, getComments } from "./client";
 import {
   createItemPedido,
   createPedido,
@@ -7,6 +7,9 @@ import {
   getProdutoByCodigoInterno,
   getShopeeLojaByShopId,
   updateShopeeLojaSincronizacao,
+  getAvaliacaoByCommentId,
+  createAvaliacaoShopee,
+  getConfiguracaoRespostasAvaliacao,
 } from "../db";
 import type { NfeDadosExtras } from "../nfe/payload";
 
@@ -221,4 +224,78 @@ export async function syncPedidosShopee(shopId: string) {
 
   await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
   return { processados: orderSns.length, novos, ignorados };
+}
+
+/**
+ * Puxa as avaliações/comentários que os compradores deixaram na loja
+ * (`product.get_comment`) e, para as que ainda não têm resposta da loja,
+ * gera uma sugestão de resposta a partir dos modelos configurados —
+ * fica pendente de revisão do admin, nunca publica sozinho.
+ */
+export async function syncAvaliacoesShopee(shopId: string) {
+  const loja = await getShopeeLojaByShopId(shopId);
+  if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
+
+  const config = await getConfiguracaoRespostasAvaliacao();
+
+  let cursor = "";
+  let novos = 0;
+  let paginas = 0;
+  const MAX_PAGINAS = 10; // limite de segurança para lojas com muito histórico
+
+  do {
+    const resp = await getComments(shopId, loja.accessToken, { cursor, pageSize: 50 });
+    if (resp.error) {
+      throw new Error(`Shopee product.get_comment: ${resp.message ?? resp.error}`);
+    }
+
+    const comentarios = resp.response?.item_comment_list ?? [];
+    for (const c of comentarios) {
+      if (!c.comment_id) continue;
+      const existente = await getAvaliacaoByCommentId(String(c.comment_id));
+      if (existente) continue;
+
+      const nota = c.rating_star ?? 5;
+      let nomeProduto = c.item_id ? `Item ${c.item_id}` : "Produto";
+      if (c.item_id) {
+        const produto = await getProdutoByCodigoInterno(`SHOPEE-${c.item_id}`);
+        if (produto) nomeProduto = produto.nome;
+      }
+
+      let respostaSugerida: string | undefined;
+      let respostaStatus: "sem_resposta" | "pendente" = "sem_resposta";
+      const jaTemResposta = Boolean(c.comment_reply?.reply);
+      if (config?.ativo && !jaTemResposta) {
+        const template = nota >= 4 ? config.templatePositivo : nota === 3 ? config.templateNeutro : config.templateNegativo;
+        if (template) {
+          respostaSugerida = template
+            .replace(/\{cliente\}/g, c.buyer_username || "Cliente")
+            .replace(/\{produto\}/g, nomeProduto);
+          respostaStatus = "pendente";
+        }
+      }
+
+      await createAvaliacaoShopee({
+        shopId,
+        commentId: String(c.comment_id),
+        orderSn: c.order_sn,
+        itemId: c.item_id ? String(c.item_id) : undefined,
+        nomeProduto,
+        compradorUsername: c.buyer_username,
+        nota,
+        comentario: c.comment,
+        respostaSugerida,
+        respostaStatus: jaTemResposta ? "enviada" : respostaStatus,
+        respostaLoja: c.comment_reply?.reply,
+        dataAvaliacao: c.create_time ? new Date(c.create_time * 1000) : undefined,
+      });
+      novos++;
+    }
+
+    cursor = resp.response?.next_cursor ?? "";
+    paginas++;
+    if (!resp.response?.more || !cursor) break;
+  } while (paginas < MAX_PAGINAS);
+
+  return { novos, paginas };
 }
