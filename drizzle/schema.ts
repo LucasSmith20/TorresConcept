@@ -641,3 +641,43 @@ export const mensagensChat = pgTable("mensagens_chat", {
 
 export type MensagemChat = typeof mensagensChat.$inferSelect;
 export type InsertMensagemChat = typeof mensagensChat.$inferInsert;
+
+// ─── CHAT COM COMPRADORES (Shopee sellerchat) ──────────────────────────────────
+export const statusAtendimentoEnum = pgEnum("status_atendimento", [
+  "aguardando_bot",
+  "respondida_bot",
+  "aguardando_humano",
+  "respondida_humano",
+]);
+
+export const remetenteMensagemChatEnum = pgEnum("remetente_mensagem_chat", ["comprador", "loja", "bot"]);
+
+export const conversasShopee = pgTable("conversas_shopee", {
+  id: serial("id").primaryKey(),
+  shopId: varchar("shopId", { length: 50 }).notNull(),
+  conversationId: varchar("conversationId", { length: 100 }).notNull().unique(),
+  compradorUserId: varchar("compradorUserId", { length: 50 }),
+  compradorUsername: varchar("compradorUsername", { length: 100 }),
+  pedidoId: integer("pedidoId"),
+  ultimaMensagem: text("ultimaMensagem"),
+  ultimaMensagemEm: timestamp("ultimaMensagemEm"),
+  naoLidas: integer("naoLidas").default(0).notNull(),
+  statusAtendimento: statusAtendimentoEnum("statusAtendimento").default("aguardando_humano").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ConversaShopee = typeof conversasShopee.$inferSelect;
+export type InsertConversaShopee = typeof conversasShopee.$inferInsert;
+
+export const mensagensShopeeChat = pgTable("mensagens_shopee_chat", {
+  id: serial("id").primaryKey(),
+  conversationId: varchar("conversationId", { length: 100 }).notNull(),
+  messageId: varchar("messageId", { length: 100 }).notNull().unique(),
+  remetente: remetenteMensagemChatEnum("remetente").notNull(),
+  conteudo: text("conteudo"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type MensagemShopeeChat = typeof mensagensShopeeChat.$inferSelect;
+export type InsertMensagemShopeeChat = typeof mensagensShopeeChat.$inferInsert;

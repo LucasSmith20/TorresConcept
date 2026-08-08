@@ -19,6 +19,7 @@ import Integracoes from "./pages/Integracoes";
 import NotasFiscais from "./pages/NotasFiscais";
 import Reputacao from "./pages/Reputacao";
 import Chat from "./pages/Chat";
+import Atendimento from "./pages/Atendimento";
 import Financeiro from "./pages/Financeiro";
 import Api from "./pages/Api";
 import Login from "./pages/Login";
@@ -46,6 +47,7 @@ function Router() {
       <Route path="/notas-fiscais" component={NotasFiscais} />
       <Route path="/reputacao" component={Reputacao} />
       <Route path="/chat" component={Chat} />
+      <Route path="/atendimento" component={Atendimento} />
       <Route path="/financeiro" component={Financeiro} />
       <Route path="/api" component={Api} />
       <Route component={NotFound} />

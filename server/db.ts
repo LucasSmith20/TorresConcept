@@ -32,6 +32,8 @@ import {
   avaliacoesShopee,
   configuracaoRespostasAvaliacao,
   mensagensChat,
+  conversasShopee,
+  mensagensShopeeChat,
   type InsertApiKey,
   type InsertShopeeLoja,
   type InsertAtestado,
@@ -57,6 +59,8 @@ import {
   type InsertAvaliacaoShopee,
   type InsertConfiguracaoRespostasAvaliacao,
   type InsertMensagemChat,
+  type InsertConversaShopee,
+  type InsertMensagemShopeeChat,
   type User,
 } from "../drizzle/schema";
 
@@ -1329,4 +1333,75 @@ export async function createMensagemChat(data: InsertMensagemChat) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
   await db.insert(mensagensChat).values(data);
+}
+
+// ─── CHAT COM COMPRADORES (Shopee sellerchat) ──────────────────────────────────
+
+export async function getConversaByConversationId(conversationId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(conversasShopee).where(eq(conversasShopee.conversationId, conversationId)).limit(1);
+  return result[0];
+}
+
+export async function upsertConversaShopee(data: InsertConversaShopee) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const existente = await getConversaByConversationId(data.conversationId);
+  if (existente) {
+    await db.update(conversasShopee).set({ ...data, updatedAt: new Date() }).where(eq(conversasShopee.conversationId, data.conversationId));
+    return existente.id;
+  }
+  const result = await db.insert(conversasShopee).values(data);
+  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+}
+
+export async function listConversasShopee(filtro?: { statusAtendimento?: string }) {
+  const db = await getDb();
+  if (!db) return [];
+  const query = db.select().from(conversasShopee).orderBy(desc(conversasShopee.ultimaMensagemEm));
+  if (filtro?.statusAtendimento) {
+    return query.where(eq(conversasShopee.statusAtendimento, filtro.statusAtendimento as typeof conversasShopee.statusAtendimento._.data));
+  }
+  return query;
+}
+
+export async function getMensagemShopeeByMessageId(messageId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(mensagensShopeeChat).where(eq(mensagensShopeeChat.messageId, messageId)).limit(1);
+  return result[0];
+}
+
+export async function createMensagemShopeeChat(data: InsertMensagemShopeeChat) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(mensagensShopeeChat).values(data);
+}
+
+export async function listMensagensShopeeChat(conversationId: string) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(mensagensShopeeChat).where(eq(mensagensShopeeChat.conversationId, conversationId)).orderBy(asc(mensagensShopeeChat.createdAt));
+}
+
+export async function updateConversaShopeeStatus(conversationId: string, statusAtendimento: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db
+    .update(conversasShopee)
+    .set({ statusAtendimento: statusAtendimento as typeof conversasShopee.statusAtendimento._.data, updatedAt: new Date() })
+    .where(eq(conversasShopee.conversationId, conversationId));
+}
+
+export async function getPedidoMaisRecentePorComprador(buyerUsername: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db
+    .select()
+    .from(pedidos)
+    .where(sql`${pedidos.dadosExtras}->>'buyerUsername' = ${buyerUsername}`)
+    .orderBy(desc(pedidos.createdAt))
+    .limit(1);
+  return result[0];
 }

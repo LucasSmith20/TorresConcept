@@ -106,16 +106,22 @@ import {
   upsertConfiguracaoRespostasAvaliacao,
   listMensagensChat,
   createMensagemChat,
+  listConversasShopee,
+  listMensagensShopeeChat,
+  getConversaByConversationId,
+  createMensagemShopeeChat,
+  updateConversaShopeeStatus,
 } from "./db";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas, gerarEtiquetasViaApiShopee, type PedidoParaEtiquetaApi } from "./labelGenerator";
-import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee } from "./shopee/sync";
+import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee, syncConversasShopeeChat } from "./shopee/sync";
 import {
   createShippingDocument,
   getShippingDocumentResult,
   downloadShippingDocument,
   replyComments,
+  sendChatMessage,
   type ShippingDocOrderRef,
 } from "./shopee/client";
 import { getOrCreateIntegracaoShopee } from "./db";
@@ -1561,6 +1567,71 @@ const chatRouter = router({
     }),
 });
 
+// ─── ATENDIMENTO (chat com compradores da Shopee) ──────────────────────────────
+const atendimentoRouter = router({
+  listarConversas: protectedProcedure
+    .input(z.object({ statusAtendimento: z.string().optional() }).optional())
+    .query(async ({ input }) => {
+      return listConversasShopee(input);
+    }),
+  mensagens: protectedProcedure
+    .input(z.object({ conversationId: z.string() }))
+    .query(async ({ input }) => {
+      return listMensagensShopeeChat(input.conversationId);
+    }),
+  sincronizar: protectedProcedure
+    .input(z.object({ shopId: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const integracao = await getOrCreateIntegracaoShopee();
+      try {
+        const result = await syncConversasShopeeChat(input.shopId);
+        await registrarLogIntegracao({
+          integracaoId: integracao.id,
+          evento: `Sincronização de atendimento (loja ${input.shopId})`,
+          status: "sucesso",
+          mensagem: `${result.novasMensagens} mensagem(ns) nova(s), ${result.respondidasPeloBot} respondida(s) pelo bot, de ${result.conversas} conversa(s).`,
+          registrosProcessados: result.novasMensagens,
+        });
+        return result;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await registrarLogIntegracao({
+          integracaoId: integracao.id,
+          evento: `Sincronização de atendimento (loja ${input.shopId})`,
+          status: "erro",
+          mensagem: msg,
+          registrosProcessados: 0,
+        });
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+      }
+    }),
+  responder: protectedProcedure
+    .input(z.object({ conversationId: z.string(), texto: z.string().min(1).max(1000) }))
+    .mutation(async ({ input }) => {
+      const conversa = await getConversaByConversationId(input.conversationId);
+      if (!conversa) throw new TRPCError({ code: "NOT_FOUND" });
+      const loja = await getShopeeLojaByShopId(conversa.shopId);
+      if (!loja) throw new TRPCError({ code: "BAD_REQUEST", message: "Loja Shopee não conectada." });
+      if (!conversa.compradorUserId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "ID do comprador não encontrado nesta conversa." });
+      }
+
+      const envio = await sendChatMessage(conversa.shopId, loja.accessToken, conversa.compradorUserId, input.texto);
+      if (envio.error) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: envio.message ?? envio.error });
+      }
+
+      await createMensagemShopeeChat({
+        conversationId: input.conversationId,
+        messageId: envio.response?.message_id ? String(envio.response.message_id) : `humano-${Date.now()}-${input.conversationId}`,
+        remetente: "loja",
+        conteudo: input.texto,
+      });
+      await updateConversaShopeeStatus(input.conversationId, "respondida_humano");
+      return { success: true };
+    }),
+});
+
 // ─── FINANCEIRO ROUTER ─────────────────────────────────────────────────────────
 const financeiroRouter = router({
   resumo: protectedProcedure.query(async () => {
@@ -1743,6 +1814,7 @@ export const appRouter = router({
   nfe: nfeRouter,
   avaliacoes: avaliacoesRouter,
   chat: chatRouter,
+  atendimento: atendimentoRouter,
 });
 
 export type AppRouter = typeof appRouter;

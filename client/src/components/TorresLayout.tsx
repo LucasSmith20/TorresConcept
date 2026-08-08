@@ -22,6 +22,7 @@ import {
   Users,
   Menu,
   MessageCircle,
+  MessageSquare,
   Wallet,
 } from "lucide-react";
 import { useState } from "react";
@@ -49,6 +50,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "Dashboard", icon: Home, modulo: "dashboard" },
       { href: "/etiquetas", label: "Etiquetas", icon: Tag, modulo: "etiquetas" },
       { href: "/expedicao", label: "Expedição", icon: Truck, modulo: "expedicao" },
+      { href: "/atendimento", label: "Atendimento", icon: MessageSquare, modulo: "atendimento" },
       { href: "/produtos", label: "Produtos", icon: Box, modulo: "produtos" },
       { href: "/estoque", label: "Estoque", icon: PackageCheck, modulo: "estoque" },
       { href: "/recompras", label: "Recompras", icon: RefreshCw, modulo: "recompras" },

@@ -285,3 +285,69 @@ export async function replyComments(
     body: { comment_list: respostas },
   });
 }
+
+// ─── SELLERCHAT: CONVERSAS COM COMPRADORES ────────────────────────────────────
+export interface ShopeeConversation {
+  conversation_id: number | string;
+  to_id?: number;
+  to_name?: string;
+  last_message_id?: string;
+  last_message_content?: { text?: string };
+  latest_message_from_id?: number;
+  unread_count?: number;
+}
+
+/** Lista as conversas mais recentes da caixa de entrada da loja. */
+export async function getConversationList(
+  shopId: string,
+  accessToken: string,
+  opts: { nextId?: string; pageSize?: number } = {}
+): Promise<{
+  response?: { conversations?: ShopeeConversation[]; next_id?: string; more?: boolean };
+  error?: string;
+  message?: string;
+}> {
+  return callShopApi("/api/v2/sellerchat/get_conversation_list", shopId, accessToken, {
+    query: { direction: "latest", page_size: opts.pageSize ?? 25, ...(opts.nextId ? { next_id: opts.nextId } : {}) },
+  });
+}
+
+export interface ShopeeChatMessage {
+  message_id: string;
+  conversation_id: string | number;
+  from_id?: number;
+  to_id?: number;
+  from_shop_id?: number;
+  message_type?: string;
+  content?: { text?: string };
+  created_timestamp?: number;
+}
+
+/** Busca as mensagens de uma conversa específica (mais recentes primeiro). */
+export async function getMessages(
+  shopId: string,
+  accessToken: string,
+  conversationId: string,
+  opts: { offset?: string; pageSize?: number } = {}
+): Promise<{
+  response?: { messages?: ShopeeChatMessage[]; more?: boolean; next_offset?: string };
+  error?: string;
+  message?: string;
+}> {
+  return callShopApi("/api/v2/sellerchat/get_message", shopId, accessToken, {
+    query: { conversation_id: conversationId, page_size: opts.pageSize ?? 25, ...(opts.offset ? { offset: opts.offset } : {}) },
+  });
+}
+
+/** Envia uma mensagem de texto pra um comprador (`toId` é o user_id dele, não o conversation_id). */
+export async function sendChatMessage(
+  shopId: string,
+  accessToken: string,
+  toId: number | string,
+  texto: string
+): Promise<{ response?: { message_id?: string }; error?: string; message?: string }> {
+  return callShopApi("/api/v2/sellerchat/send_message", shopId, accessToken, {
+    method: "POST",
+    body: { to_id: Number(toId), message_type: "text", content: { text: texto } },
+  });
+}

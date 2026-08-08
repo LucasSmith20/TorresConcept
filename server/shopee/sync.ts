@@ -1,4 +1,4 @@
-import { callShopApi, getComments } from "./client";
+import { callShopApi, getComments, getConversationList, getMessages, sendChatMessage } from "./client";
 import {
   createItemPedido,
   createPedido,
@@ -10,8 +10,43 @@ import {
   getAvaliacaoByCommentId,
   createAvaliacaoShopee,
   getConfiguracaoRespostasAvaliacao,
+  upsertConversaShopee,
+  getConversaByConversationId,
+  getMensagemShopeeByMessageId,
+  createMensagemShopeeChat,
+  getPedidoMaisRecentePorComprador,
 } from "../db";
 import type { NfeDadosExtras } from "../nfe/payload";
+
+// Palavras-chave (sem acento, minúsculas) que indicam uma pergunta objetiva
+// sobre status/rastreio do pedido — o bot só responde automaticamente
+// quando reconhece uma dessas E consegue achar o pedido do comprador.
+// Qualquer outra coisa (reclamação, reembolso, dúvida fora do script) fica
+// pendente para um humano responder pelo Atendimento.
+const PALAVRAS_CHAVE_RASTREIO = [
+  "rastreio", "rastreamento", "cade meu pedido", "cadê meu pedido", "cade o pedido", "cadê o pedido",
+  "onde esta meu pedido", "onde está meu pedido", "previsao de entrega", "previsão de entrega",
+  "status do pedido", "meu pedido chegou", "chegou o pedido", "quando chega", "quando vai chegar",
+  "numero de rastreio", "número de rastreio", "codigo de rastreio", "código de rastreio",
+  "ja foi enviado", "já foi enviado", "ja despachou", "já despachou",
+];
+
+function normalizarTexto(texto: string): string {
+  return texto.toLowerCase();
+}
+
+function pareceperguntaDeRastreio(texto: string): boolean {
+  const normalizado = normalizarTexto(texto);
+  return PALAVRAS_CHAVE_RASTREIO.some((p) => normalizado.includes(p));
+}
+
+const STATUS_FRASE: Record<string, string> = {
+  em_separacao: "está sendo separado pela nossa equipe",
+  separado: "já foi separado e vai para embalagem",
+  embalado: "já foi embalado e está quase saindo",
+  etiqueta_impressa: "está com a etiqueta pronta, prestes a ser despachado",
+  despachado: "já foi despachado e está a caminho",
+};
 
 /**
  * Pulls the first page of active products from a connected Shopee shop and
@@ -131,6 +166,8 @@ export async function syncPedidosShopee(shopId: string) {
         actual_shipping_fee?: number | string;
         estimated_shipping_fee?: number | string;
         buyer_cpf_id?: string;
+        buyer_username?: string;
+        buyer_user_id?: number;
         invoice_data?: { number?: string; tax_id?: string };
         recipient_address?: {
           name?: string;
@@ -158,7 +195,7 @@ export async function syncPedidosShopee(shopId: string) {
   }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
     query: {
       order_sn_list: orderSns.join(","),
-      response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data",
+      response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data,buyer_username,buyer_user_id",
     },
   });
 
@@ -195,9 +232,10 @@ export async function syncPedidosShopee(shopId: string) {
       plataforma: "shopee",
       status: "em_separacao",
       skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
-      // shopId fica salvo aqui (não há coluna dedicada em `pedidos`) para
-      // permitir agrupar pedidos por loja na hora de gerar etiquetas via API.
-      dadosExtras: { nfe: nfeExtras, shopId },
+      // shopId e buyerUsername ficam salvos aqui (não há colunas dedicadas em
+      // `pedidos`): shopId agrupa pedidos por loja para gerar etiquetas via
+      // API; buyerUsername liga o pedido à conversa de chat do comprador.
+      dadosExtras: { nfe: nfeExtras, shopId, buyerUsername: order.buyer_username, buyerUserId: order.buyer_user_id },
     });
 
     const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
@@ -298,4 +336,112 @@ export async function syncAvaliacoesShopee(shopId: string) {
   } while (paginas < MAX_PAGINAS);
 
   return { novos, paginas };
+}
+
+/**
+ * Puxa as conversas e mensagens novas do chat de compradores (sellerchat).
+ * Para cada mensagem nova do comprador: se for uma pergunta objetiva de
+ * rastreio/status E o pedido do comprador for encontrado, o bot responde
+ * sozinho (envia de volta pela API da Shopee). Qualquer outra coisa —
+ * reclamação, reembolso, pergunta fora do script, ou comprador sem pedido
+ * localizado — fica marcada como "aguardando_humano" pra alguém da equipe
+ * responder pelo Atendimento.
+ */
+export async function syncConversasShopeeChat(shopId: string) {
+  const loja = await getShopeeLojaByShopId(shopId);
+  if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
+
+  const listResp = await getConversationList(shopId, loja.accessToken, { pageSize: 25 });
+  if (listResp.error) {
+    throw new Error(`Shopee sellerchat.get_conversation_list: ${listResp.message ?? listResp.error}`);
+  }
+
+  const conversas = listResp.response?.conversations ?? [];
+  let novasMensagens = 0;
+  let respondidasPeloBot = 0;
+
+  for (const conv of conversas) {
+    const conversationId = String(conv.conversation_id);
+    const msgsResp = await getMessages(shopId, loja.accessToken, conversationId, { pageSize: 10 });
+    if (msgsResp.error) continue; // não derruba o lote inteiro por uma conversa com erro
+
+    const mensagens = (msgsResp.response?.messages ?? []).slice().reverse(); // mais antigas primeiro
+    let ultimaMensagemTexto: string | undefined;
+    let ultimaMensagemEm: Date | undefined;
+    let novaMensagemDoComprador: { texto: string; fromId?: number } | undefined;
+
+    for (const m of mensagens) {
+      if (!m.message_id) continue;
+      const existente = await getMensagemShopeeByMessageId(String(m.message_id));
+      const texto = m.content?.text ?? "";
+      const remetente: "comprador" | "loja" = m.from_id && m.from_id === conv.to_id ? "comprador" : "loja";
+
+      if (!existente) {
+        await createMensagemShopeeChat({
+          conversationId,
+          messageId: String(m.message_id),
+          remetente,
+          conteudo: texto,
+          createdAt: m.created_timestamp ? new Date(m.created_timestamp * 1000) : undefined,
+        });
+        novasMensagens++;
+        if (remetente === "comprador") {
+          novaMensagemDoComprador = { texto, fromId: m.from_id };
+        }
+      }
+
+      if (texto) {
+        ultimaMensagemTexto = texto;
+        ultimaMensagemEm = m.created_timestamp ? new Date(m.created_timestamp * 1000) : new Date();
+      }
+    }
+
+    // Tenta achar o pedido do comprador (pra responder rastreio/status e pra
+    // deixar já vinculado na tela de Atendimento, mesmo se o bot não responder).
+    const pedido = conv.to_name ? await getPedidoMaisRecentePorComprador(conv.to_name) : undefined;
+
+    let statusAtendimento: "aguardando_bot" | "respondida_bot" | "aguardando_humano" | "respondida_humano" = "aguardando_humano";
+
+    if (novaMensagemDoComprador) {
+      const ehPerguntaDeRastreio = pareceperguntaDeRastreio(normalizarTexto(novaMensagemDoComprador.texto));
+      if (ehPerguntaDeRastreio && pedido && conv.to_id) {
+        const statusFrase = STATUS_FRASE[pedido.status] ?? "está em processamento";
+        const rastreioFrase = pedido.numeroRastreio
+          ? ` Código de rastreio: ${pedido.numeroRastreio}.`
+          : " Assim que tivermos o código de rastreio, avisamos por aqui.";
+        const respostaBot = `Oi! Seu pedido ${pedido.numeroPedido} ${statusFrase}.${rastreioFrase}`;
+
+        const envio = await sendChatMessage(shopId, loja.accessToken, conv.to_id, respostaBot);
+        if (!envio.error) {
+          await createMensagemShopeeChat({
+            conversationId,
+            messageId: envio.response?.message_id ? String(envio.response.message_id) : `bot-${Date.now()}-${conversationId}`,
+            remetente: "bot",
+            conteudo: respostaBot,
+          });
+          statusAtendimento = "respondida_bot";
+          respondidasPeloBot++;
+        }
+      }
+    } else if (!novasMensagens) {
+      // Sem mensagem nova nesta sincronização: mantém o status atual se a
+      // conversa já existir, ou marca como aguardando humano se for nova.
+      const existenteConversa = await getConversaByConversationId(conversationId);
+      statusAtendimento = (existenteConversa?.statusAtendimento as typeof statusAtendimento) ?? "aguardando_humano";
+    }
+
+    await upsertConversaShopee({
+      shopId,
+      conversationId,
+      compradorUserId: conv.to_id ? String(conv.to_id) : undefined,
+      compradorUsername: conv.to_name,
+      pedidoId: pedido?.id,
+      ultimaMensagem: ultimaMensagemTexto ?? conv.last_message_content?.text,
+      ultimaMensagemEm,
+      naoLidas: conv.unread_count ?? 0,
+      statusAtendimento,
+    });
+  }
+
+  return { conversas: conversas.length, novasMensagens, respondidasPeloBot };
 }

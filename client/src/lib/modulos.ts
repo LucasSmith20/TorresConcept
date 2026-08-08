@@ -30,6 +30,7 @@ export const MODULOS_CONFIGURAVEIS: ModuloInfo[] = [
   { key: "recompras", label: "Recompras" },
   { key: "ponto", label: "Meu Ponto" },
   { key: "chat", label: "Chat da Equipa" },
+  { key: "atendimento", label: "Atendimento (chat com compradores)" },
   { key: "fornecedores", label: "Fornecedores" },
   { key: "recibos", label: "Recibos" },
 ];
