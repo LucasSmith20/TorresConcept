@@ -1394,6 +1394,134 @@ export async function updateConversaShopeeStatus(conversationId: string, statusA
     .where(eq(conversasShopee.conversationId, conversationId));
 }
 
+// ─── ANÁLISE: VENDAS ────────────────────────────────────────────────────────
+
+export async function getFaturamentoDiario(dias = 30) {
+  const db = await getDb();
+  if (!db) return [];
+  const desde = new Date();
+  desde.setDate(desde.getDate() - dias);
+  desde.setHours(0, 0, 0, 0);
+
+  const rows = await db
+    .select({
+      dia: sql<string>`to_char(${pedidos.createdAt}, 'YYYY-MM-DD')`,
+      faturamento: sql<string>`COALESCE(SUM(${itensPedido.precoUnitario} * ${itensPedido.quantidade}), 0)`,
+      pedidos: sql<number>`COUNT(DISTINCT ${pedidos.id})`,
+    })
+    .from(pedidos)
+    .innerJoin(itensPedido, eq(itensPedido.pedidoId, pedidos.id))
+    .where(gte(pedidos.createdAt, desde))
+    .groupBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM-DD')`)
+    .orderBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM-DD')`);
+
+  return rows.map((r) => ({ dia: r.dia, faturamento: Number(r.faturamento), pedidos: Number(r.pedidos) }));
+}
+
+export async function getFaturamentoPorMes(meses = 6) {
+  const db = await getDb();
+  if (!db) return [];
+  const desde = new Date();
+  desde.setMonth(desde.getMonth() - meses);
+  desde.setDate(1);
+  desde.setHours(0, 0, 0, 0);
+
+  const rows = await db
+    .select({
+      mes: sql<string>`to_char(${pedidos.createdAt}, 'YYYY-MM')`,
+      faturamento: sql<string>`COALESCE(SUM(${itensPedido.precoUnitario} * ${itensPedido.quantidade}), 0)`,
+      pedidos: sql<number>`COUNT(DISTINCT ${pedidos.id})`,
+    })
+    .from(pedidos)
+    .innerJoin(itensPedido, eq(itensPedido.pedidoId, pedidos.id))
+    .where(gte(pedidos.createdAt, desde))
+    .groupBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM')`)
+    .orderBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM')`);
+
+  return rows.map((r) => ({ mes: r.mes, faturamento: Number(r.faturamento), pedidos: Number(r.pedidos) }));
+}
+
+/** Top produtos por quantidade vendida no período, com variação % contra o período anterior de mesmo tamanho. */
+export async function getProdutosComTendencia(diasPeriodo = 14, limit = 8) {
+  const db = await getDb();
+  if (!db) return [];
+
+  const agora = new Date();
+  const inicioAtual = new Date(agora);
+  inicioAtual.setDate(inicioAtual.getDate() - diasPeriodo);
+  const inicioAnterior = new Date(inicioAtual);
+  inicioAnterior.setDate(inicioAnterior.getDate() - diasPeriodo);
+
+  async function periodo(inicio: Date, fim: Date) {
+    return db!
+      .select({
+        nome: sql<string>`COALESCE(${itensPedido.nomeProduto}, ${itensPedido.skuAnuncio}, 'Produto')`,
+        quantidade: sql<number>`COALESCE(SUM(${itensPedido.quantidade}), 0)`,
+        receita: sql<string>`COALESCE(SUM(${itensPedido.precoUnitario} * ${itensPedido.quantidade}), 0)`,
+      })
+      .from(itensPedido)
+      .innerJoin(pedidos, eq(itensPedido.pedidoId, pedidos.id))
+      .where(and(gte(pedidos.createdAt, inicio), lt(pedidos.createdAt, fim)))
+      .groupBy(sql`COALESCE(${itensPedido.nomeProduto}, ${itensPedido.skuAnuncio}, 'Produto')`);
+  }
+
+  const [atual, anterior] = await Promise.all([periodo(inicioAtual, agora), periodo(inicioAnterior, inicioAtual)]);
+  const anteriorMap = new Map(anterior.map((r) => [r.nome, Number(r.quantidade)]));
+
+  return atual
+    .map((r) => {
+      const quantidade = Number(r.quantidade);
+      const quantidadeAnterior = anteriorMap.get(r.nome) ?? 0;
+      const variacaoPercentual = quantidadeAnterior > 0
+        ? ((quantidade - quantidadeAnterior) / quantidadeAnterior) * 100
+        : quantidade > 0 ? 100 : 0;
+      return { nome: r.nome, quantidade, receita: Number(r.receita), quantidadeAnterior, variacaoPercentual };
+    })
+    .sort((a, b) => b.quantidade - a.quantidade)
+    .slice(0, limit);
+}
+
+// ─── ANÁLISE: DESPESAS ───────────────────────────────────────────────────────
+
+export async function getDespesasPorCategoria(dias = 30) {
+  const db = await getDb();
+  if (!db) return [];
+  const desde = new Date();
+  desde.setDate(desde.getDate() - dias);
+
+  const rows = await db
+    .select({
+      categoria: contasPagar.categoria,
+      total: sql<string>`COALESCE(SUM(${contasPagar.valor}), 0)`,
+    })
+    .from(contasPagar)
+    .where(and(eq(contasPagar.status, "pago"), gte(contasPagar.dataPagamento, desde)))
+    .groupBy(contasPagar.categoria)
+    .orderBy(desc(sql`SUM(${contasPagar.valor})`));
+
+  return rows.map((r) => ({ categoria: r.categoria, total: Number(r.total) }));
+}
+
+export async function getDespesasPorMes(meses = 6) {
+  const db = await getDb();
+  if (!db) return [];
+  const desde = new Date();
+  desde.setMonth(desde.getMonth() - meses);
+  desde.setDate(1);
+
+  const rows = await db
+    .select({
+      mes: sql<string>`to_char(${contasPagar.dataPagamento}, 'YYYY-MM')`,
+      total: sql<string>`COALESCE(SUM(${contasPagar.valor}), 0)`,
+    })
+    .from(contasPagar)
+    .where(and(eq(contasPagar.status, "pago"), gte(contasPagar.dataPagamento, desde)))
+    .groupBy(sql`to_char(${contasPagar.dataPagamento}, 'YYYY-MM')`)
+    .orderBy(sql`to_char(${contasPagar.dataPagamento}, 'YYYY-MM')`);
+
+  return rows.map((r) => ({ mes: r.mes, total: Number(r.total) }));
+}
+
 export async function getPedidoMaisRecentePorComprador(buyerUsername: string) {
   const db = await getDb();
   if (!db) return undefined;

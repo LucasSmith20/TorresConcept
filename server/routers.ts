@@ -111,7 +111,13 @@ import {
   getConversaByConversationId,
   createMensagemShopeeChat,
   updateConversaShopeeStatus,
+  getFaturamentoDiario,
+  getFaturamentoPorMes,
+  getProdutosComTendencia,
+  getDespesasPorCategoria,
+  getDespesasPorMes,
 } from "./db";
+import { getPrevisaoVendas, getSaudeEmpresa, getDicas } from "./analytics";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas, gerarEtiquetasViaApiShopee, type PedidoParaEtiquetaApi } from "./labelGenerator";
@@ -1632,6 +1638,52 @@ const atendimentoRouter = router({
     }),
 });
 
+// ─── ANÁLISE & INSIGHTS ─────────────────────────────────────────────────────────
+const analiseRouter = router({
+  vendasDiarias: protectedProcedure
+    .input(z.object({ dias: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getFaturamentoDiario(input?.dias ?? 30);
+    }),
+  faturamentoPorMes: protectedProcedure
+    .input(z.object({ meses: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getFaturamentoPorMes(input?.meses ?? 6);
+    }),
+  produtosEmAlta: protectedProcedure
+    .input(z.object({ diasPeriodo: z.number().optional(), limit: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getProdutosComTendencia(input?.diasPeriodo ?? 14, input?.limit ?? 8);
+    }),
+  despesasPorCategoria: protectedProcedure
+    .input(z.object({ dias: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getDespesasPorCategoria(input?.dias ?? 30);
+    }),
+  despesasPorMes: protectedProcedure
+    .input(z.object({ meses: z.number().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      return getDespesasPorMes(input?.meses ?? 6);
+    }),
+  previsao: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+    return getPrevisaoVendas();
+  }),
+  saude: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+    return getSaudeEmpresa();
+  }),
+  dicas: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+    return getDicas();
+  }),
+});
+
 // ─── FINANCEIRO ROUTER ─────────────────────────────────────────────────────────
 const financeiroRouter = router({
   resumo: protectedProcedure.query(async () => {
@@ -1815,6 +1867,7 @@ export const appRouter = router({
   avaliacoes: avaliacoesRouter,
   chat: chatRouter,
   atendimento: atendimentoRouter,
+  analise: analiseRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -9,6 +9,7 @@ import {
   Code2,
   FileText,
   Home,
+  LineChart,
   LogOut,
   Package,
   PackageCheck,
@@ -59,6 +60,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
   {
     section: "Financeiro",
     items: [
+      { href: "/analise", label: "Análise & Insights", icon: LineChart, adminOnly: true },
       { href: "/financeiro", label: "Financeiro", icon: Wallet, adminOnly: true },
       { href: "/pagamentos", label: "Folha de Pagamento", icon: Package, adminOnly: true },
       { href: "/notas-fiscais", label: "Notas Fiscais", icon: Receipt, adminOnly: true },
