@@ -24,9 +24,11 @@ import {
   recompras,
   recibos,
   registrosPonto,
+  shopeeLojas,
   solicitacoesVale,
   users,
   type InsertApiKey,
+  type InsertShopeeLoja,
   type InsertAtestado,
   type InsertContaPagar,
   type InsertContaReceber,
@@ -345,6 +347,13 @@ export async function getPedidoById(id: number) {
   const db = await getDb();
   if (!db) return undefined;
   const result = await db.select().from(pedidos).where(eq(pedidos.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getPedidoByNumeroPedido(numeroPedido: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(pedidos).where(eq(pedidos.numeroPedido, numeroPedido)).limit(1);
   return result[0];
 }
 
@@ -765,6 +774,23 @@ export async function createIntegracao(data: InsertIntegracao) {
   return result;
 }
 
+export async function getOrCreateIntegracaoShopee() {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const existentes = await db.select().from(integracoes).where(eq(integracoes.provedor, "shopee")).limit(1);
+  if (existentes[0]) return existentes[0];
+
+  await db.insert(integracoes).values({
+    nome: "Shopee Open Platform",
+    tipo: "marketplace",
+    provedor: "shopee",
+    status: "conectado",
+    sincronizacaoAutomatica: true,
+  });
+  const [criada] = await db.select().from(integracoes).where(eq(integracoes.provedor, "shopee")).limit(1);
+  return criada;
+}
+
 export async function updateIntegracao(id: number, data: Partial<InsertIntegracao>) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
@@ -1035,4 +1061,62 @@ export async function getEstoqueValorizado() {
     quantidadeTotal: Number(result[0]?.quantidadeTotal ?? 0),
     skusAtivos: Number(result[0]?.skusAtivos ?? 0),
   };
+}
+
+// ─── SHOPEE: LOJAS CONECTADAS ─────────────────────────────────────────────────
+
+export async function getShopeeLojas() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(shopeeLojas).where(eq(shopeeLojas.ativo, true)).orderBy(desc(shopeeLojas.createdAt));
+}
+
+export async function getShopeeLojaByShopId(shopId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(shopeeLojas).where(eq(shopeeLojas.shopId, shopId)).limit(1);
+  return result[0];
+}
+
+export async function getShopeeLojaById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(shopeeLojas).where(eq(shopeeLojas.id, id)).limit(1);
+  return result[0];
+}
+
+export async function upsertShopeeLoja(data: InsertShopeeLoja) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const existing = await getShopeeLojaByShopId(data.shopId);
+  if (existing) {
+    await db
+      .update(shopeeLojas)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(shopeeLojas.shopId, data.shopId));
+    return existing.id;
+  }
+  const result = await db.insert(shopeeLojas).values(data);
+  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+}
+
+export async function updateShopeeLojaTokens(
+  shopId: string,
+  data: { accessToken: string; refreshToken: string; tokenExpiraEm: Date }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(shopeeLojas).set({ ...data, updatedAt: new Date() }).where(eq(shopeeLojas.shopId, shopId));
+}
+
+export async function updateShopeeLojaSincronizacao(shopId: string, campo: "ultimaSincProdutos" | "ultimaSincPedidos") {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(shopeeLojas).set({ [campo]: new Date(), updatedAt: new Date() }).where(eq(shopeeLojas.shopId, shopId));
+}
+
+export async function desativarShopeeLoja(shopId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(shopeeLojas).set({ ativo: false, updatedAt: new Date() }).where(eq(shopeeLojas.shopId, shopId));
 }

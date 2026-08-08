@@ -14,37 +14,46 @@
   --brand-charcoal: oklch(0.20 0.008 260);
   --brand-dark-surface: oklch(0.16 0.006 260);
 
-  /* Semantic Colors - Light Mode */
-  --background: oklch(0.98 0.002 260);
-  --foreground: oklch(0.12 0.005 260);
+  /* Semantic Colors - Light Mode (moderno, claro, com profundidade via sombra) */
+  --background: oklch(0.987 0.004 95);
+  --foreground: oklch(0.22 0.014 260);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.12 0.005 260);
+  --card-foreground: oklch(0.22 0.014 260);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.12 0.005 260);
+  --popover-foreground: oklch(0.22 0.014 260);
   --primary: oklch(0.72 0.12 55);
-  --primary-foreground: oklch(0.10 0.005 260);
-  --secondary: oklch(0.94 0.003 260);
-  --secondary-foreground: oklch(0.20 0.008 260);
-  --muted: oklch(0.96 0.002 260);
-  --muted-foreground: oklch(0.50 0.008 260);
-  --accent: oklch(0.94 0.003 260);
-  --accent-foreground: oklch(0.20 0.008 260);
-  --destructive: oklch(0.55 0.20 25);
-  --destructive-foreground: oklch(0.98 0.002 260);
-  --border: oklch(0.90 0.003 260);
-  --input: oklch(0.90 0.003 260);
+  --primary-foreground: oklch(0.14 0.01 55);
+  --secondary: oklch(0.955 0.006 95);
+  --secondary-foreground: oklch(0.28 0.014 260);
+  --muted: oklch(0.965 0.005 95);
+  --muted-foreground: oklch(0.50 0.012 260);
+  --accent: oklch(0.94 0.03 60);
+  --accent-foreground: oklch(0.26 0.02 55);
+  --destructive: oklch(0.58 0.20 25);
+  --destructive-foreground: oklch(0.98 0.005 260);
+  --border: oklch(0.92 0.006 95);
+  --input: oklch(0.92 0.006 95);
   --ring: oklch(0.72 0.12 55);
-  --radius: 0.625rem;
+  --radius: 0.85rem;
 
-  /* Sidebar */
-  --sidebar: oklch(0.12 0.005 260);
-  --sidebar-foreground: oklch(0.90 0.003 260);
+  /* Sidebar — claro, com leve calor de marca, separado do conteúdo por sombra */
+  --sidebar: oklch(0.977 0.006 80);
+  --sidebar-foreground: oklch(0.26 0.014 260);
   --sidebar-primary: oklch(0.72 0.12 55);
-  --sidebar-primary-foreground: oklch(0.10 0.005 260);
-  --sidebar-accent: oklch(0.20 0.008 260);
-  --sidebar-accent-foreground: oklch(0.90 0.003 260);
-  --sidebar-border: oklch(0.22 0.008 260);
+  --sidebar-primary-foreground: oklch(0.14 0.01 55);
+  --sidebar-accent: oklch(0.93 0.03 60);
+  --sidebar-accent-foreground: oklch(0.24 0.02 55);
+  --sidebar-border: oklch(0.90 0.008 90);
   --sidebar-ring: oklch(0.72 0.12 55);
+
+  /* Sombras em camadas — estilo elevação moderna (Stripe/Linear) */
+  --shadow-color: 250 24% 30%;
+  --shadow-xs: 0 1px 2px hsl(var(--shadow-color) / 0.06);
+  --shadow-sm: 0 1px 3px hsl(var(--shadow-color) / 0.08), 0 1px 2px hsl(var(--shadow-color) / 0.05);
+  --shadow-md: 0 4px 8px -2px hsl(var(--shadow-color) / 0.08), 0 2px 4px -2px hsl(var(--shadow-color) / 0.06);
+  --shadow-lg: 0 12px 24px -6px hsl(var(--shadow-color) / 0.12), 0 4px 8px -4px hsl(var(--shadow-color) / 0.06);
+  --shadow-xl: 0 20px 40px -8px hsl(var(--shadow-color) / 0.16), 0 8px 16px -8px hsl(var(--shadow-color) / 0.08);
+  --shadow-glow: 0 0 0 1px oklch(0.72 0.12 55 / 0.12), 0 8px 24px -4px oklch(0.72 0.12 55 / 0.20);
 
   /* Status Colors */
   --status-separacao: oklch(0.65 0.12 220);
@@ -151,14 +160,45 @@
     -webkit-text-fill-color: transparent;
     background-clip: text;
   }
+
+  /* Elevação em camadas — usar em vez de shadow-sm/md padrão do Tailwind
+     quando se quiser o acabamento premium do sistema. */
+  .shadow-elevation-xs { box-shadow: var(--shadow-xs); }
+  .shadow-elevation-sm { box-shadow: var(--shadow-sm); }
+  .shadow-elevation-md { box-shadow: var(--shadow-md); }
+  .shadow-elevation-lg { box-shadow: var(--shadow-lg); }
+  .shadow-elevation-xl { box-shadow: var(--shadow-xl); }
+  .shadow-glow { box-shadow: var(--shadow-glow); }
+
   .card-premium {
-    @apply bg-card border border-border rounded-xl shadow-sm hover:shadow-md transition-shadow duration-200;
+    @apply bg-card border border-border/70 rounded-2xl transition-all duration-300 ease-out;
+    box-shadow: var(--shadow-sm);
   }
-  .status-em_separacao { @apply bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300; }
-  .status-separado { @apply bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300; }
-  .status-embalado { @apply bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300; }
-  .status-etiqueta_impressa { @apply bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300; }
-  .status-despachado { @apply bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300; }
+  .card-premium:hover {
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+  }
+
+  /* Painel com efeito vidro — usado no header e em superfícies flutuantes */
+  .glass-panel {
+    @apply bg-card/70 backdrop-blur-xl border border-border/60;
+  }
+
+  /* Sidebar elevada — separa do conteúdo com sombra suave em vez de cor escura */
+  .sidebar-elevated {
+    box-shadow: 1px 0 0 0 var(--sidebar-border), var(--shadow-lg);
+  }
+
+  /* Item de navegação ativo com leve brilho de marca */
+  .nav-item-active {
+    box-shadow: var(--shadow-sm), inset 0 1px 0 0 oklch(1 0 0 / 0.15);
+  }
+
+  .status-em_separacao { @apply bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200; }
+  .status-separado { @apply bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200; }
+  .status-embalado { @apply bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200; }
+  .status-etiqueta_impressa { @apply bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200; }
+  .status-despachado { @apply bg-green-50 text-green-700 ring-1 ring-inset ring-green-200; }
 }
 
 /* Scrollbar premium */

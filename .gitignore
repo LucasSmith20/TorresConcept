@@ -139,3 +139,8 @@ drizzle/meta/
 
 .vercel
 .env*
+
+# Cópia standalone do backend pronta para "vercel --prod" pelo terminal.
+# Não faz parte do repositório do frontend — nunca deve ser commitada aqui.
+backend-deploy/
+deploy-backend/

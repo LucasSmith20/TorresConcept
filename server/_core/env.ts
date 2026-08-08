@@ -20,4 +20,18 @@ export const ENV = {
     // public bucket URL: https://<project>.supabase.co/storage/v1/object/public/<bucket>)
     publicUrl: process.env.S3_PUBLIC_URL ?? "",
   },
+  // Shopee Open Platform (official OAuth integration).
+  shopee: {
+    partnerId: process.env.SHOPEE_PARTNER_ID ?? "",
+    partnerKey: process.env.SHOPEE_PARTNER_KEY ?? "",
+    // "sandbox" (test) or "producao" (live). Defaults to sandbox for safety.
+    ambiente: (process.env.SHOPEE_ENV === "producao" ? "producao" : "sandbox") as "sandbox" | "producao",
+    // "global" (default) or "br" (Brazil-specific auth domain).
+    regiao: (process.env.SHOPEE_REGION ?? "global") as "global" | "br",
+    // Must exactly match the Redirect URL domain configured in the Shopee app.
+    redirectUrl: process.env.SHOPEE_REDIRECT_URL ?? "",
+    // Base URL of the deployed frontend, used to redirect the seller back
+    // to the Integrações screen after the OAuth callback completes.
+    frontendUrl: process.env.FRONTEND_URL ?? "",
+  },
 };

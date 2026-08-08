@@ -1,0 +1,159 @@
+import { callShopApi } from "./client";
+import {
+  createPedido,
+  createProduto,
+  getPedidoByNumeroPedido,
+  getProdutoByCodigoInterno,
+  getShopeeLojaByShopId,
+  updateShopeeLojaSincronizacao,
+} from "../db";
+
+/**
+ * Pulls the first page of active products from a connected Shopee shop and
+ * upserts them into the local `produtos` catalog. Products are matched by
+ * `codigoInterno = SHOPEE-<item_id>` so re-running sync is idempotent.
+ */
+export async function syncProdutosShopee(shopId: string) {
+  const loja = await getShopeeLojaByShopId(shopId);
+  if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
+
+  const listResp = await callShopApi<{
+    response?: { item?: { item_id: number }[] };
+    error?: string;
+    message?: string;
+  }>("/api/v2/product/get_item_list", shopId, loja.accessToken, {
+    query: { offset: 0, page_size: 50, item_status: "NORMAL" },
+  });
+
+  if (listResp.error) {
+    throw new Error(`Shopee product.get_item_list: ${listResp.message ?? listResp.error}`);
+  }
+
+  const itemIds = (listResp.response?.item ?? []).map((i) => i.item_id);
+  if (itemIds.length === 0) {
+    await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos");
+    return { processados: 0, novos: 0, atualizados: 0 };
+  }
+
+  const infoResp = await callShopApi<{
+    response?: {
+      item_list?: {
+        item_id: number;
+        item_name: string;
+        item_sku?: string;
+        image?: { image_url_list?: string[] };
+        price_info?: { current_price?: number }[];
+      }[];
+    };
+    error?: string;
+    message?: string;
+  }>("/api/v2/product/get_item_base_info", shopId, loja.accessToken, {
+    query: { item_id_list: itemIds.join(",") },
+  });
+
+  if (infoResp.error) {
+    throw new Error(`Shopee product.get_item_base_info: ${infoResp.message ?? infoResp.error}`);
+  }
+
+  let novos = 0;
+  let atualizados = 0;
+
+  for (const item of infoResp.response?.item_list ?? []) {
+    const codigoInterno = `SHOPEE-${item.item_id}`;
+    const existente = await getProdutoByCodigoInterno(codigoInterno);
+    if (existente) {
+      atualizados += 1;
+      continue;
+    }
+    await createProduto({
+      codigoInterno,
+      sku: item.item_sku || undefined,
+      nome: item.item_name,
+      fotoUrl: item.image?.image_url_list?.[0] || undefined,
+      precoVenda: item.price_info?.[0]?.current_price ? String(item.price_info[0].current_price) : "0.00",
+    });
+    novos += 1;
+  }
+
+  await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos");
+  return { processados: itemIds.length, novos, atualizados };
+}
+
+/**
+ * Pulls recent orders (last 15 days) from a connected Shopee shop and
+ * creates a local `pedido` for any order not yet imported.
+ */
+export async function syncPedidosShopee(shopId: string) {
+  const loja = await getShopeeLojaByShopId(shopId);
+  if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
+
+  const now = Math.floor(Date.now() / 1000);
+  const quinzeDiasAtras = now - 15 * 24 * 60 * 60;
+
+  const listResp = await callShopApi<{
+    response?: { order_list?: { order_sn: string }[] };
+    error?: string;
+    message?: string;
+  }>("/api/v2/order/get_order_list", shopId, loja.accessToken, {
+    query: {
+      time_range_field: "create_time",
+      time_from: quinzeDiasAtras,
+      time_to: now,
+      page_size: 50,
+    },
+  });
+
+  if (listResp.error) {
+    throw new Error(`Shopee order.get_order_list: ${listResp.message ?? listResp.error}`);
+  }
+
+  const orderSns = (listResp.response?.order_list ?? []).map((o) => o.order_sn);
+  if (orderSns.length === 0) {
+    await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
+    return { processados: 0, novos: 0, ignorados: 0 };
+  }
+
+  const detailResp = await callShopApi<{
+    response?: {
+      order_list?: {
+        order_sn: string;
+        recipient_address?: { name?: string; full_address?: string };
+        item_list?: { item_sku?: string; model_name?: string }[];
+      }[];
+    };
+    error?: string;
+    message?: string;
+  }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
+    query: {
+      order_sn_list: orderSns.join(","),
+      response_optional_fields: "recipient_address,item_list",
+    },
+  });
+
+  if (detailResp.error) {
+    throw new Error(`Shopee order.get_order_detail: ${detailResp.message ?? detailResp.error}`);
+  }
+
+  let novos = 0;
+  let ignorados = 0;
+
+  for (const order of detailResp.response?.order_list ?? []) {
+    const existente = await getPedidoByNumeroPedido(order.order_sn);
+    if (existente) {
+      ignorados += 1;
+      continue;
+    }
+    await createPedido({
+      numeroPedido: order.order_sn,
+      clienteNome: order.recipient_address?.name,
+      clienteEndereco: order.recipient_address?.full_address,
+      plataforma: "shopee",
+      status: "em_separacao",
+      skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
+    });
+    novos += 1;
+  }
+
+  await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
+  return { processados: orderSns.length, novos, ignorados };
+}

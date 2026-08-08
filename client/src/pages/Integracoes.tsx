@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,14 @@ import {
   Truck,
   CreditCard,
   Webhook,
+  Store,
+  Link2,
+  Package,
+  ClipboardList,
+  Unplug,
 } from "lucide-react";
+
+const SHOPEE_API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
 
 const TIPO_LABELS: Record<string, string> = {
   marketplace: "Marketplace",
@@ -131,6 +138,54 @@ export default function Integracoes() {
     onError: (e) => toast.error(e.message),
   });
 
+  const { data: shopeeLojas, isLoading: shopeeLoading } = trpc.integracoes.shopee.listShops.useQuery();
+
+  const syncProdutosShopeeMutation = trpc.integracoes.shopee.syncProdutos.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Produtos sincronizados: ${r.novos} novo(s), ${r.atualizados} já existente(s).`);
+      utils.integracoes.shopee.listShops.invalidate();
+      utils.integracoes.logs.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const syncPedidosShopeeMutation = trpc.integracoes.shopee.syncPedidos.useMutation({
+    onSuccess: (r) => {
+      toast.success(`Pedidos sincronizados: ${r.novos} novo(s), ${r.ignorados} já existente(s).`);
+      utils.integracoes.shopee.listShops.invalidate();
+      utils.integracoes.logs.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const disconnectShopeeMutation = trpc.integracoes.shopee.disconnect.useMutation({
+    onSuccess: () => {
+      toast.success("Loja Shopee desconectada.");
+      utils.integracoes.shopee.listShops.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  // Feedback pós-redirecionamento do OAuth da Shopee (?shopee=conectado / ?shopee_erro=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const conectado = params.get("shopee");
+    const erro = params.get("shopee_erro");
+    if (conectado === "conectado") {
+      toast.success("Loja Shopee conectada com sucesso!");
+      utils.integracoes.shopee.listShops.invalidate();
+    } else if (erro) {
+      toast.error(`Falha ao conectar loja Shopee: ${decodeURIComponent(erro)}`);
+    }
+    if (conectado || erro) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("shopee");
+      url.searchParams.delete("shopee_erro");
+      window.history.replaceState({}, "", url.toString());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (me?.role !== "admin") {
     return (
       <TorresLayout title="Acesso Negado">
@@ -174,6 +229,94 @@ export default function Integracoes() {
             <Plus size={16} />
             Nova Integração
           </Button>
+        </div>
+
+        {/* Shopee Open Platform (OAuth oficial) */}
+        <div className="card-premium p-5 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-orange-500/10 flex items-center justify-center shrink-0">
+                <Store size={18} className="text-orange-500" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-foreground">Shopee Open Platform</p>
+                <p className="text-[11px] text-muted-foreground">Conexão oficial via OAuth — suporta múltiplas lojas</p>
+              </div>
+            </div>
+            <Button
+              className="gap-2 bg-orange-500 hover:bg-orange-600 text-white"
+              onClick={() => {
+                window.location.href = `${SHOPEE_API_BASE_URL}/api/shopee/connect`;
+              }}
+            >
+              <Link2 size={16} />
+              Conectar Loja Shopee
+            </Button>
+          </div>
+
+          {shopeeLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : !shopeeLojas?.length ? (
+            <p className="text-xs text-muted-foreground border-t border-border pt-4">
+              Nenhuma loja Shopee conectada ainda. Clique em "Conectar Loja Shopee" para autorizar o acesso via OAuth oficial.
+            </p>
+          ) : (
+            <div className="border-t border-border pt-4 space-y-3">
+              {shopeeLojas.map((loja) => (
+                <div key={loja.id} className="flex items-center justify-between flex-wrap gap-3 rounded-lg border border-border px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">
+                      Loja {loja.shopId}
+                      <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground uppercase">
+                        {loja.ambiente}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Produtos: {loja.ultimaSincProdutos ? new Date(loja.ultimaSincProdutos).toLocaleString("pt-BR") : "nunca sincronizado"}
+                      {" · "}
+                      Pedidos: {loja.ultimaSincPedidos ? new Date(loja.ultimaSincPedidos).toLocaleString("pt-BR") : "nunca sincronizado"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      disabled={syncProdutosShopeeMutation.isPending}
+                      onClick={() => syncProdutosShopeeMutation.mutate({ shopId: loja.shopId })}
+                    >
+                      <Package size={13} className={syncProdutosShopeeMutation.isPending ? "animate-pulse" : ""} />
+                      Sincronizar Produtos
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      disabled={syncPedidosShopeeMutation.isPending}
+                      onClick={() => syncPedidosShopeeMutation.mutate({ shopId: loja.shopId })}
+                    >
+                      <ClipboardList size={13} className={syncPedidosShopeeMutation.isPending ? "animate-pulse" : ""} />
+                      Sincronizar Pedidos
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                      onClick={() => {
+                        if (confirm(`Desconectar a loja ${loja.shopId}?`)) {
+                          disconnectShopeeMutation.mutate({ shopId: loja.shopId });
+                        }
+                      }}
+                    >
+                      <Unplug size={14} />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Stats */}

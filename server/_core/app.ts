@@ -5,6 +5,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { ENV } from "./env";
+import { registerShopeeRoutes } from "./shopeeRoutes";
 import { registerStorageProxy } from "./storageProxy";
 
 /**
@@ -26,6 +27,7 @@ export function createApp() {
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
   registerStorageProxy(app);
+  registerShopeeRoutes(app);
   app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
 
   app.use(

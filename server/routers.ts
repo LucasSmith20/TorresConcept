@@ -66,6 +66,8 @@ import {
   getResumoFinanceiro,
   getSolicitacoesVale,
   getUserByUsername,
+  getShopeeLojas,
+  desativarShopeeLoja,
   marcarContaPagarPaga,
   marcarContaReceberRecebida,
   registrarLogIntegracao,
@@ -90,6 +92,8 @@ import {
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas } from "./labelGenerator";
+import { syncProdutosShopee, syncPedidosShopee } from "./shopee/sync";
+import { getOrCreateIntegracaoShopee } from "./db";
 
 // ─── AUTH ROUTER ──────────────────────────────────────────────────────────────
 const authRouter = router({
@@ -979,6 +983,72 @@ const integracoesRouter = router({
     .query(async ({ input }) => {
       return getLogsIntegracao(input?.integracaoId, input?.limit);
     }),
+  shopee: router({
+    listShops: protectedProcedure.query(async () => {
+      return getShopeeLojas();
+    }),
+    syncProdutos: protectedProcedure
+      .input(z.object({ shopId: z.string() }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        const integracao = await getOrCreateIntegracaoShopee();
+        try {
+          const result = await syncProdutosShopee(input.shopId);
+          await registrarLogIntegracao({
+            integracaoId: integracao.id,
+            evento: `Sincronização de produtos (loja ${input.shopId})`,
+            status: "sucesso",
+            mensagem: `${result.novos} novo(s), ${result.atualizados} já existente(s) de ${result.processados} produto(s).`,
+            registrosProcessados: result.processados,
+          });
+          return result;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await registrarLogIntegracao({
+            integracaoId: integracao.id,
+            evento: `Sincronização de produtos (loja ${input.shopId})`,
+            status: "erro",
+            mensagem: msg,
+            registrosProcessados: 0,
+          });
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+        }
+      }),
+    syncPedidos: protectedProcedure
+      .input(z.object({ shopId: z.string() }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        const integracao = await getOrCreateIntegracaoShopee();
+        try {
+          const result = await syncPedidosShopee(input.shopId);
+          await registrarLogIntegracao({
+            integracaoId: integracao.id,
+            evento: `Sincronização de pedidos (loja ${input.shopId})`,
+            status: "sucesso",
+            mensagem: `${result.novos} novo(s), ${result.ignorados} já existente(s) de ${result.processados} pedido(s).`,
+            registrosProcessados: result.processados,
+          });
+          return result;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await registrarLogIntegracao({
+            integracaoId: integracao.id,
+            evento: `Sincronização de pedidos (loja ${input.shopId})`,
+            status: "erro",
+            mensagem: msg,
+            registrosProcessados: 0,
+          });
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+        }
+      }),
+    disconnect: protectedProcedure
+      .input(z.object({ shopId: z.string() }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        await desativarShopeeLoja(input.shopId);
+        return { success: true };
+      }),
+  }),
 });
 
 // ─── FINANCEIRO ROUTER ─────────────────────────────────────────────────────────

@@ -119,7 +119,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed lg:relative z-50 flex flex-col h-full bg-sidebar transition-all duration-300 ease-in-out",
+          "fixed lg:relative z-50 flex flex-col h-full bg-sidebar sidebar-elevated transition-all duration-300 ease-in-out",
           collapsed ? "w-[72px]" : "w-64",
           mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
@@ -131,7 +131,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
               <img
                 src="/logo-torres-concept.png"
                 alt="Torres Concept"
-                className="w-9 h-9 rounded-lg object-contain bg-white/10 p-0.5"
+                className="w-9 h-9 rounded-lg object-contain bg-white shadow-elevation-xs ring-1 ring-black/5 p-0.5"
               />
               <div>
                 <p className="font-serif text-sm font-semibold text-sidebar-foreground leading-tight">Torres Concept</p>
@@ -143,7 +143,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
             <img
               src="/logo-torres-concept.png"
               alt="TC"
-              className="w-8 h-8 rounded-lg object-contain bg-white/10 p-0.5"
+              className="w-8 h-8 rounded-lg object-contain bg-white shadow-elevation-xs ring-1 ring-black/5 p-0.5"
             />
           )}
           <button
@@ -174,9 +174,9 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
                       key={item.href}
                       href={item.href}
                       className={cn(
-                        "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150",
+                        "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200",
                         active
-                          ? "bg-primary text-primary-foreground shadow-sm"
+                          ? "bg-primary text-primary-foreground nav-item-active"
                           : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent",
                         collapsed && "justify-center px-2"
                       )}
@@ -227,7 +227,7 @@ export default function TorresLayout({ children, title, subtitle }: TorresLayout
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Top Header */}
-        <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-card/50 backdrop-blur-sm shrink-0">
+        <header className="flex items-center justify-between px-6 py-4 glass-panel shadow-elevation-xs shrink-0 relative z-10">
           <div className="flex items-center gap-4">
             <button
               onClick={() => setMobileOpen(!mobileOpen)}

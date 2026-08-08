@@ -401,6 +401,30 @@ export const logsIntegracao = pgTable("logs_integracao", {
 export type LogIntegracao = typeof logsIntegracao.$inferSelect;
 export type InsertLogIntegracao = typeof logsIntegracao.$inferInsert;
 
+// ─── SHOPEE: LOJAS CONECTADAS (Open Platform OAuth) ──────────────────────────
+export const ambienteShopeeEnum = pgEnum("ambiente_shopee", ["sandbox", "producao"]);
+
+export const shopeeLojas = pgTable("shopee_lojas", {
+  id: serial("id").primaryKey(),
+  integracaoId: integer("integracaoId").notNull(),
+  shopId: varchar("shopId", { length: 50 }).notNull().unique(),
+  nomeLoja: varchar("nomeLoja", { length: 255 }),
+  regiao: varchar("regiao", { length: 10 }),
+  ambiente: ambienteShopeeEnum("ambiente").default("sandbox").notNull(),
+  accessToken: text("accessToken").notNull(),
+  refreshToken: text("refreshToken").notNull(),
+  tokenExpiraEm: timestamp("tokenExpiraEm").notNull(),
+  autorizacaoExpiraEm: timestamp("autorizacaoExpiraEm"),
+  ativo: boolean("ativo").default(true).notNull(),
+  ultimaSincProdutos: timestamp("ultimaSincProdutos"),
+  ultimaSincPedidos: timestamp("ultimaSincPedidos"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ShopeeLoja = typeof shopeeLojas.$inferSelect;
+export type InsertShopeeLoja = typeof shopeeLojas.$inferInsert;
+
 // ─── FINANCEIRO: CONTAS A PAGAR ───────────────────────────────────────────────
 export const contasPagar = pgTable("contas_pagar", {
   id: serial("id").primaryKey(),
