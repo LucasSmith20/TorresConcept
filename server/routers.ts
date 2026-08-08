@@ -67,6 +67,9 @@ import {
   getSolicitacoesVale,
   getUserByUsername,
   getShopeeLojas,
+  getShopeeLojaByShopId,
+  getPedidosByIds,
+  updatePedidoLoteEtiqueta,
   desativarShopeeLoja,
   marcarContaPagarPaga,
   marcarContaReceberRecebida,
@@ -98,8 +101,14 @@ import {
 } from "./db";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
-import { gerarEtiquetas } from "./labelGenerator";
+import { gerarEtiquetas, gerarEtiquetasViaApiShopee, type PedidoParaEtiquetaApi } from "./labelGenerator";
 import { syncProdutosShopee, syncPedidosShopee } from "./shopee/sync";
+import {
+  createShippingDocument,
+  getShippingDocumentResult,
+  downloadShippingDocument,
+  type ShippingDocOrderRef,
+} from "./shopee/client";
 import { getOrCreateIntegracaoShopee } from "./db";
 import { emitirNfe, consultarNfe, cancelarNfe, resolveFocusUrl } from "./nfe/client";
 import { buildNfePayload, extractNfeDadosExtras, NfePayloadError } from "./nfe/payload";
@@ -438,6 +447,187 @@ const etiquetasRouter = router({
           message: `Erro ao gerar etiquetas: ${String(err)}`,
         });
       }
+    }),
+  // Fluxo novo: sem Excel/ZPL manual — pega o documento oficial direto da
+  // API da Shopee (Logistics) para os pedidos já sincronizados no sistema,
+  // e intercala com a etiqueta personalizada Torres Concept.
+  gerarViaShopeeApi: protectedProcedure
+    .input(z.object({ pedidoIds: z.array(z.number()).min(1) }))
+    .mutation(async ({ input, ctx }) => {
+      const pedidosSelecionados = await getPedidosByIds(input.pedidoIds);
+      if (pedidosSelecionados.length === 0) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Nenhum pedido encontrado para os IDs informados." });
+      }
+
+      // Agrupar por loja Shopee (shopId foi salvo em dadosExtras na sincronização)
+      const gruposPorLoja = new Map<string, typeof pedidosSelecionados>();
+      const semLoja: typeof pedidosSelecionados = [];
+      for (const pedido of pedidosSelecionados) {
+        const extras = pedido.dadosExtras as { shopId?: string } | null;
+        const shopId = extras?.shopId;
+        if (!shopId) {
+          semLoja.push(pedido);
+          continue;
+        }
+        const lista = gruposPorLoja.get(shopId) ?? [];
+        lista.push(pedido);
+        gruposPorLoja.set(shopId, lista);
+      }
+
+      const buffersGerados: Buffer[] = [];
+      const logCombinado: Array<{ pedido: string; cliente: string; sku: string; status: string }> = [];
+      let processados = 0;
+
+      for (const pedido of semLoja) {
+        logCombinado.push({
+          pedido: pedido.numeroPedido,
+          cliente: pedido.clienteNome ?? "Cliente",
+          sku: pedido.skuPrincipal ?? "",
+          status: "SEM_LOJA_SHOPEE_VINCULADA (pedido não veio da sincronização automática)",
+        });
+      }
+
+      for (const [shopId, pedidosDaLoja] of Array.from(gruposPorLoja.entries())) {
+        const loja = await getShopeeLojaByShopId(shopId);
+        if (!loja) {
+          for (const pedido of pedidosDaLoja) {
+            logCombinado.push({
+              pedido: pedido.numeroPedido,
+              cliente: pedido.clienteNome ?? "Cliente",
+              sku: pedido.skuPrincipal ?? "",
+              status: "LOJA_SHOPEE_NAO_CONECTADA",
+            });
+          }
+          continue;
+        }
+
+        const orderList: ShippingDocOrderRef[] = pedidosDaLoja.map((p) => ({ order_sn: p.numeroPedido }));
+
+        try {
+          const criacao = await createShippingDocument(shopId, loja.accessToken, orderList);
+          if (criacao.error) {
+            throw new Error(`create_shipping_document: ${criacao.message ?? criacao.error}`);
+          }
+
+          // Poll até os documentos ficarem prontos (READY) ou até estourar o tempo
+          let prontos = false;
+          for (let tentativa = 0; tentativa < 8; tentativa++) {
+            const resultado = await getShippingDocumentResult(shopId, loja.accessToken, orderList);
+            if (resultado.error) {
+              throw new Error(`get_shipping_document_result: ${resultado.message ?? resultado.error}`);
+            }
+            const itens = resultado.response?.result_list ?? [];
+            const algumFalhou = itens.find((i) => i.status === "FAILED");
+            if (algumFalhou) {
+              throw new Error(
+                `Shopee não conseguiu gerar etiqueta para o pedido ${algumFalhou.order_sn}: ${algumFalhou.fail_message ?? algumFalhou.fail_error ?? "motivo não informado"}`
+              );
+            }
+            prontos = itens.length > 0 && itens.every((i) => i.status === "READY");
+            if (prontos) break;
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+          if (!prontos) {
+            throw new Error("Tempo esgotado aguardando a Shopee gerar os documentos de envio. Tente novamente em instantes.");
+          }
+
+          const shopeePdfBuffer = await downloadShippingDocument(shopId, loja.accessToken, orderList);
+
+          // Montar dados de cada pedido para a etiqueta personalizada (produto/qtd vêm dos itens sincronizados)
+          const pedidosParaLabel: PedidoParaEtiquetaApi[] = [];
+          for (const pedido of pedidosDaLoja) {
+            const itens = await getItensPedido(pedido.id);
+            const qtyTotal = itens.reduce((soma, it) => soma + (it.quantidade ?? 1), 0) || 1;
+            const skuPrincipal = itens[0]?.skuAnuncio ?? pedido.skuPrincipal ?? "";
+            pedidosParaLabel.push({
+              orderId: pedido.numeroPedido,
+              recipient: pedido.clienteNome ?? "Cliente",
+              sku: skuPrincipal,
+              qty: qtyTotal,
+            });
+          }
+
+          const resultado = await gerarEtiquetasViaApiShopee(pedidosParaLabel, shopeePdfBuffer);
+          buffersGerados.push(resultado.pdfBuffer);
+          logCombinado.push(...resultado.log);
+          processados += pedidosDaLoja.length;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          for (const pedido of pedidosDaLoja) {
+            logCombinado.push({
+              pedido: pedido.numeroPedido,
+              cliente: pedido.clienteNome ?? "Cliente",
+              sku: pedido.skuPrincipal ?? "",
+              status: `ERRO: ${msg}`,
+            });
+          }
+        }
+      }
+
+      if (buffersGerados.length === 0) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Não foi possível gerar nenhuma etiqueta. Veja o log para detalhes.",
+        });
+      }
+
+      // Combinar os PDFs de todas as lojas em um único arquivo final
+      let pdfFinal = buffersGerados[0];
+      if (buffersGerados.length > 1) {
+        const { PDFDocument: PDFLibDocument } = await import("pdf-lib");
+        const outDoc = await PDFLibDocument.create();
+        for (const buf of buffersGerados) {
+          const doc = await PDFLibDocument.load(buf);
+          const paginas = await outDoc.copyPages(doc, doc.getPageIndices());
+          for (const pagina of paginas) outDoc.addPage(pagina);
+        }
+        pdfFinal = Buffer.from(await outDoc.save());
+      }
+
+      const loteId = await createLoteEtiqueta({
+        nomeArquivoExcel: "Gerado automaticamente via API Shopee",
+        arquivosZpl: [],
+        totalPedidos: pedidosSelecionados.length,
+        pedidosProcessados: processados,
+        pedidosIgnorados: pedidosSelecionados.length - processados,
+        status: "concluido",
+        usuarioId: ctx.user.id,
+      });
+
+      const stored = await storagePut(
+        `etiquetas/lote-shopee-${loteId}-${Date.now()}.pdf`,
+        pdfFinal,
+        "application/pdf"
+      );
+
+      await updateLoteEtiqueta(loteId, {
+        pedidosProcessados: processados,
+        pedidosIgnorados: pedidosSelecionados.length - processados,
+        logDivergencias: logCombinado.filter((l) => l.status !== "OK"),
+        pdfUrl: stored.url,
+        pdfKey: stored.key,
+        status: "concluido",
+      });
+
+      // Marcar pedidos processados com sucesso como "etiqueta_impressa"
+      for (const [, pedidosDaLoja] of Array.from(gruposPorLoja.entries())) {
+        for (const pedido of pedidosDaLoja) {
+          const logDoPedido = logCombinado.find((l) => l.pedido === pedido.numeroPedido);
+          if (logDoPedido?.status === "OK") {
+            await updatePedidoLoteEtiqueta(pedido.id, loteId);
+            await updatePedidoStatus(pedido.id, "etiqueta_impressa", ctx.user.id);
+          }
+        }
+      }
+
+      return {
+        loteId,
+        totalPedidos: pedidosSelecionados.length,
+        processados,
+        pdfBase64: pdfFinal.toString("base64"),
+        pdfUrl: stored.url,
+        log: logCombinado,
+      };
     }),
   uploadPdf: protectedProcedure
     .input(z.object({ loteId: z.number(), pdfBase64: z.string(), nomeArquivo: z.string() }))

@@ -145,3 +145,99 @@ export async function callShopApi<T = any>(
   });
   return res.json();
 }
+
+/**
+ * Same signing/auth as `callShopApi`, but for endpoints that return a raw
+ * binary payload (e.g. `download_shipping_document`, which returns a PDF)
+ * instead of JSON. Shopee returns a JSON error body (not a PDF) when the
+ * request fails, so we sniff the content-type to tell the two apart.
+ */
+export async function callShopApiBinary(
+  path: string,
+  shopId: string,
+  accessToken: string,
+  body: unknown
+): Promise<Buffer> {
+  const partnerId = getPartnerId();
+  const timestamp = Math.floor(Date.now() / 1000);
+  const baseString = `${partnerId}${path}${timestamp}${accessToken}${shopId}`;
+  const signature = sign(baseString);
+
+  const query = new URLSearchParams({
+    partner_id: String(partnerId),
+    timestamp: String(timestamp),
+    sign: signature,
+    access_token: accessToken,
+    shop_id: String(shopId),
+  });
+
+  const res = await fetch(`${getApiHost()}${path}?${query.toString()}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(`Shopee retornou erro em ${path}: ${JSON.stringify(errJson)}`);
+  }
+
+  const arrayBuf = await res.arrayBuffer();
+  return Buffer.from(arrayBuf);
+}
+
+// ─── LOGISTICS: DOCUMENTOS DE ENVIO (ETIQUETA OFICIAL) ────────────────────────
+export type ShippingDocumentType = "THERMAL_AIR_WAYBILL" | "NORMAL_AIR_WAYBILL";
+
+export interface ShippingDocOrderRef {
+  order_sn: string;
+  package_number?: string;
+}
+
+export interface ShippingDocResultItem {
+  order_sn: string;
+  package_number?: string;
+  status?: string; // "READY" | "FAILED" | "PROCESSING"
+  fail_error?: string;
+  fail_message?: string;
+}
+
+/** Pede à Shopee para gerar (assincronamente) o PDF oficial de etiquetas para os pedidos informados. */
+export async function createShippingDocument(
+  shopId: string,
+  accessToken: string,
+  orderList: ShippingDocOrderRef[],
+  docType: ShippingDocumentType = "THERMAL_AIR_WAYBILL"
+): Promise<{ response?: unknown; error?: string; message?: string }> {
+  return callShopApi("/api/v2/logistics/create_shipping_document", shopId, accessToken, {
+    method: "POST",
+    body: { order_list: orderList, shipping_document_type: docType },
+  });
+}
+
+/** Consulta se o(s) documento(s) pedido(s) em `createShippingDocument` já estão prontos para download. */
+export async function getShippingDocumentResult(
+  shopId: string,
+  accessToken: string,
+  orderList: ShippingDocOrderRef[],
+  docType: ShippingDocumentType = "THERMAL_AIR_WAYBILL"
+): Promise<{ response?: { result_list?: ShippingDocResultItem[] }; error?: string; message?: string }> {
+  return callShopApi("/api/v2/logistics/get_shipping_document_result", shopId, accessToken, {
+    method: "POST",
+    body: { order_list: orderList, shipping_document_type: docType },
+  });
+}
+
+/** Baixa o PDF oficial já pronto (uma página por pedido, na mesma ordem de `orderList`). */
+export async function downloadShippingDocument(
+  shopId: string,
+  accessToken: string,
+  orderList: ShippingDocOrderRef[],
+  docType: ShippingDocumentType = "THERMAL_AIR_WAYBILL"
+): Promise<Buffer> {
+  return callShopApiBinary("/api/v2/logistics/download_shipping_document", shopId, accessToken, {
+    order_list: orderList,
+    shipping_document_type: docType,
+  });
+}

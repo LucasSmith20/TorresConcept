@@ -13,12 +13,37 @@ import {
   Loader2,
   Plus,
   Printer,
+  Sparkles,
   Tag,
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
+
+function baixarOuAbrirPdf(opts: { pdfUrl?: string; pdfBase64?: string; nomeArquivo: string; abrirEmNovaAba?: boolean }) {
+  if (opts.pdfUrl) {
+    window.open(opts.pdfUrl, "_blank", opts.abrirEmNovaAba ? "noopener,noreferrer" : undefined);
+    return;
+  }
+  if (opts.pdfBase64) {
+    const byteChars = atob(opts.pdfBase64);
+    const byteArray = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
+    const blob = new Blob([byteArray], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    if (opts.abrirEmNovaAba) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } else {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = opts.nomeArquivo;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+}
 
 type LoteStatus = "idle" | "processing" | "done" | "error";
 
@@ -70,6 +95,15 @@ function encontrarChave(keys: string[], patterns: string[]): string | undefined 
   return keys.find((k) => patterns.some((p) => normKey(k).includes(normKey(p))));
 }
 
+interface ResultadoApi {
+  loteId: number;
+  totalPedidos: number;
+  processados: number;
+  pdfBase64?: string;
+  pdfUrl?: string;
+  log: Array<{ pedido: string; cliente: string; sku: string; status: string }>;
+}
+
 export default function Etiquetas() {
   const [excelFile, setExcelFile] = useState<File | null>(null);
   const [excelData, setExcelData] = useState<PedidoExcel[]>([]);
@@ -78,11 +112,38 @@ export default function Etiquetas() {
   const [resultado, setResultado] = useState<ResultadoLote | null>(null);
   const [expandedLote, setExpandedLote] = useState<number | null>(null);
   const [showFullLog, setShowFullLog] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [resultadoApi, setResultadoApi] = useState<ResultadoApi | null>(null);
 
   const excelRef = useRef<HTMLInputElement>(null);
   const zplRef = useRef<HTMLInputElement>(null);
 
   const { data: lotes, refetch: refetchLotes } = trpc.etiquetas.lotes.useQuery();
+  const { data: pedidosPendentes, refetch: refetchPedidosPendentes } = trpc.pedidos.list.useQuery({ status: "em_separacao" });
+
+  const gerarViaApiMutation = trpc.etiquetas.gerarViaShopeeApi.useMutation({
+    onSuccess: (data) => {
+      setResultadoApi(data as ResultadoApi);
+      setSelecionados([]);
+      refetchLotes();
+      refetchPedidosPendentes();
+      const semSucesso = data.totalPedidos - data.processados;
+      if (semSucesso > 0) {
+        toast.warning(`${data.processados} etiqueta(s) gerada(s), ${semSucesso} com problema — veja o log.`);
+      } else {
+        toast.success(`${data.processados} etiqueta(s) gerada(s) com sucesso!`);
+      }
+    },
+    onError: (err) => {
+      toast.error("Erro ao gerar etiquetas via Shopee: " + err.message);
+    },
+  });
+
+  const toggleSelecionado = (id: number) => {
+    setSelecionados((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
   const processarMutation = trpc.etiquetas.processarLote.useMutation({
     onSuccess: (data) => {
       setResultado(data as ResultadoLote);
@@ -304,11 +365,127 @@ export default function Etiquetas() {
   };
 
   return (
-    <TorresLayout title="Gerador de Etiquetas" subtitle="Upload, validação e geração de PDF intercalado">
+    <TorresLayout title="Gerador de Etiquetas" subtitle="Etiqueta oficial da Shopee + etiqueta personalizada, direto pela API">
       <div className="space-y-6 max-w-5xl">
 
+        {/* Fluxo automático via API Shopee (recomendado) */}
+        <div className="card-premium p-6 space-y-4 border border-primary/20">
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center">
+              <Sparkles size={18} className="text-primary" />
+            </div>
+            <div>
+              <h3 className="font-serif font-semibold text-foreground">Gerar via API Shopee</h3>
+              <p className="text-xs text-muted-foreground">Busca a etiqueta oficial direto da Shopee — sem Excel, sem ZPL manual.</p>
+            </div>
+          </div>
+
+          {!pedidosPendentes || pedidosPendentes.length === 0 ? (
+            <div className="text-sm text-muted-foreground py-4 text-center">
+              Nenhum pedido em separação no momento. Sincronize os pedidos da Shopee na tela de Integrações primeiro.
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-muted-foreground">{pedidosPendentes.length} pedido(s) em separação</p>
+                <button
+                  onClick={() =>
+                    setSelecionados(
+                      selecionados.length === pedidosPendentes.length ? [] : pedidosPendentes.map((p) => p.id)
+                    )
+                  }
+                  className="text-xs text-primary hover:underline"
+                >
+                  {selecionados.length === pedidosPendentes.length ? "Desmarcar todos" : "Selecionar todos"}
+                </button>
+              </div>
+              <div className="max-h-64 overflow-y-auto border border-border rounded-xl divide-y divide-border">
+                {pedidosPendentes.map((p) => (
+                  <label key={p.id} className="flex items-center gap-3 px-3 py-2 text-xs hover:bg-muted/50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selecionados.includes(p.id)}
+                      onChange={() => toggleSelecionado(p.id)}
+                      className="accent-primary"
+                    />
+                    <span className="font-mono text-foreground shrink-0">{p.numeroPedido}</span>
+                    <span className="text-muted-foreground truncate">{p.clienteNome ?? "Cliente"}</span>
+                    <span className="text-muted-foreground truncate font-mono ml-auto shrink-0">{p.skuPrincipal ?? "-"}</span>
+                  </label>
+                ))}
+              </div>
+              <button
+                onClick={() => gerarViaApiMutation.mutate({ pedidoIds: selecionados })}
+                disabled={selecionados.length === 0 || gerarViaApiMutation.isPending}
+                className="flex items-center gap-2 px-6 py-2.5 bg-primary text-primary-foreground rounded-xl font-semibold text-sm hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-md shadow-primary/20"
+              >
+                {gerarViaApiMutation.isPending ? (
+                  <><Loader2 size={16} className="animate-spin" /> Buscando etiquetas na Shopee...</>
+                ) : (
+                  <><Sparkles size={16} /> Gerar {selecionados.length > 0 ? `(${selecionados.length})` : ""} etiquetas</>
+                )}
+              </button>
+            </>
+          )}
+
+          {/* Resultado do fluxo automático */}
+          {resultadoApi && (
+            <div className="pt-2 border-t border-border space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="text-center p-4 rounded-xl bg-green-50 dark:bg-green-900/20">
+                  <p className="text-2xl font-serif font-bold text-green-600">{resultadoApi.processados}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Etiquetas geradas</p>
+                </div>
+                <div className="text-center p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20">
+                  <p className="text-2xl font-serif font-bold text-amber-600">{resultadoApi.totalPedidos - resultadoApi.processados}</p>
+                  <p className="text-xs text-muted-foreground mt-1">Com problema</p>
+                </div>
+              </div>
+              {(resultadoApi.pdfBase64 || resultadoApi.pdfUrl) && (
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => baixarOuAbrirPdf({ pdfUrl: resultadoApi.pdfUrl, pdfBase64: resultadoApi.pdfBase64, nomeArquivo: `etiquetas-shopee-${resultadoApi.loteId}.pdf` })}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-xl font-semibold text-sm hover:opacity-90 transition-all shadow-md shadow-primary/20"
+                  >
+                    <Download size={16} /> Baixar PDF
+                  </button>
+                  <button
+                    onClick={() => baixarOuAbrirPdf({ pdfUrl: resultadoApi.pdfUrl, pdfBase64: resultadoApi.pdfBase64, nomeArquivo: `etiquetas-shopee-${resultadoApi.loteId}.pdf`, abrirEmNovaAba: true })}
+                    className="flex items-center gap-2 px-5 py-2.5 border border-border rounded-xl text-sm text-foreground hover:bg-muted transition-all"
+                  >
+                    <Printer size={16} /> Imprimir
+                  </button>
+                </div>
+              )}
+              <div className="space-y-1 max-h-48 overflow-y-auto">
+                {resultadoApi.log.map((l, i) => (
+                  <div key={i} className={cn(
+                    "flex items-start gap-2 text-xs p-2 rounded-lg",
+                    l.status === "OK" ? "bg-green-50 dark:bg-green-900/10" : "bg-red-50 dark:bg-red-900/10"
+                  )}>
+                    {l.status === "OK"
+                      ? <CheckCircle2 size={12} className="text-green-500 mt-0.5 shrink-0" />
+                      : <AlertCircle size={12} className="text-red-500 mt-0.5 shrink-0" />}
+                    <span className="font-mono text-foreground shrink-0">{l.pedido}</span>
+                    <span className="text-muted-foreground">{l.cliente}</span>
+                    <span className={cn("ml-auto shrink-0 font-medium text-right", l.status === "OK" ? "text-green-600" : "text-red-600")}>
+                      {l.status === "OK" ? "✓ OK" : l.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="text-center">
+          <button onClick={() => setShowManual((v) => !v)} className="text-xs text-muted-foreground hover:text-foreground underline">
+            {showManual ? "Ocultar método manual (Excel + ZPL)" : "Precisa fazer manualmente com Excel + ZPL? Clique aqui"}
+          </button>
+        </div>
+
         {/* Upload Area */}
-        {(status === "idle" || status === "error") && (
+        {showManual && (status === "idle" || status === "error") && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Excel Upload */}
             <div
@@ -394,7 +571,7 @@ export default function Etiquetas() {
         )}
 
         {/* Pré-visualização */}
-        {excelData.length > 0 && zplFiles.length > 0 && status === "idle" && (
+        {showManual && excelData.length > 0 && zplFiles.length > 0 && status === "idle" && (
           <div className="card-premium p-4">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-serif font-semibold text-sm text-foreground">Pré-visualização</h3>
@@ -417,7 +594,7 @@ export default function Etiquetas() {
         )}
 
         {/* Botões de ação */}
-        {status !== "done" && (
+        {showManual && status !== "done" && (
           <div className="flex gap-3">
             <button
               onClick={handleProcessar}
@@ -439,7 +616,7 @@ export default function Etiquetas() {
         )}
 
         {/* Aviso de processamento */}
-        {status === "processing" && (
+        {showManual && status === "processing" && (
           <div className="card-premium p-6 flex flex-col items-center gap-4">
             <Loader2 size={40} className="animate-spin text-primary" />
             <div className="text-center">
@@ -453,7 +630,7 @@ export default function Etiquetas() {
         )}
 
         {/* Resultado */}
-        {status === "done" && resultado && (
+        {showManual && status === "done" && resultado && (
           <div className="card-premium p-6 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="font-serif font-semibold text-foreground">Resultado do Processamento</h3>

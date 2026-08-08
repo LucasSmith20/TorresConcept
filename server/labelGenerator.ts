@@ -543,7 +543,7 @@ async function gerarBarcode(text: string, width: number, height: number): Promis
   });
 }
 
-async function renderizarEtiquetaTorres(
+export async function renderizarEtiquetaTorres(
   logoTorresPath: string | null,
   logoShopeePath: string | null,
   recipientFull: string,
@@ -868,6 +868,94 @@ export interface GenerateResult {
     origemVinculo: string;
     arquivo: string;
   }>;
+}
+
+// ─── GERAÇÃO VIA API SHOPEE (documento oficial real, sem ZPL manual) ─────────
+export interface PedidoParaEtiquetaApi {
+  orderId: string;
+  recipient: string;
+  sku: string;
+  qty: number;
+}
+
+export interface GenerateApiResult {
+  pdfBuffer: Buffer;
+  totalPedidos: number;
+  log: Array<{ pedido: string; cliente: string; sku: string; status: string }>;
+}
+
+/**
+ * Monta o PDF final intercalando, para cada pedido: 1) a etiqueta
+ * personalizada Torres Concept (gerada como imagem, igual ao fluxo manual)
+ * e 2) a página correspondente do PDF oficial já baixado da Shopee
+ * (`download_shipping_document`).
+ *
+ * Diferente do fluxo ZPL manual, aqui não há decodificação de bitmap: a
+ * Shopee já devolve um PDF real, então usamos pdf-lib para copiar as
+ * páginas em vez de rasterizar. Assumimos que o PDF da Shopee tem uma
+ * página por pedido, na mesma ordem em que os pedidos foram enviados em
+ * `order_list` — validar isso no primeiro lote real e ajustar se a Shopee
+ * devolver mais de uma página por pedido (ex: pedidos multi-pacote).
+ */
+export async function gerarEtiquetasViaApiShopee(
+  pedidos: PedidoParaEtiquetaApi[],
+  shopeePdfBuffer: Buffer
+): Promise<GenerateApiResult> {
+  const { PDFDocument: PDFLibDocument } = await import("pdf-lib");
+
+  const logoTorresPath = getLogoPath(LOGO_TORRES_CANDIDATES);
+  const logoShopeePath = getLogoPath(LOGO_SHOPEE_CANDIDATES);
+
+  const shopeeDoc = await PDFLibDocument.load(shopeePdfBuffer);
+  const outDoc = await PDFLibDocument.create();
+  const totalPaginasShopee = shopeeDoc.getPageCount();
+
+  const log: GenerateApiResult["log"] = [];
+
+  for (let i = 0; i < pedidos.length; i++) {
+    const pedido = pedidos[i];
+    const sku = limparSku(pedido.sku);
+
+    // 1) Etiqueta personalizada Torres Concept
+    try {
+      const personalizadaPng = await renderizarEtiquetaTorres(
+        logoTorresPath,
+        logoShopeePath,
+        pedido.recipient || "Cliente",
+        sku,
+        pedido.qty,
+        pedido.orderId
+      );
+      const pngImage = await outDoc.embedPng(personalizadaPng);
+      const page = outDoc.addPage([W, H]);
+      page.drawImage(pngImage, { x: 0, y: 0, width: W, height: H });
+    } catch (e) {
+      console.error(`[labelGenerator] Erro ao gerar etiqueta personalizada para pedido ${pedido.orderId}:`, e);
+    }
+
+    // 2) Página oficial Shopee (1:1 pela ordem enviada)
+    let status = "OK";
+    if (i < totalPaginasShopee) {
+      try {
+        const [copiedPage] = await outDoc.copyPages(shopeeDoc, [i]);
+        outDoc.addPage(copiedPage);
+      } catch (e) {
+        console.error(`[labelGenerator] Erro ao copiar página Shopee do pedido ${pedido.orderId}:`, e);
+        status = "ERRO_COPIA_PAGINA_SHOPEE";
+      }
+    } else {
+      status = "SEM_PAGINA_SHOPEE_CORRESPONDENTE";
+    }
+
+    log.push({ pedido: pedido.orderId, cliente: pedido.recipient || "Cliente", sku, status });
+  }
+
+  const pdfBytes = await outDoc.save();
+  return {
+    pdfBuffer: Buffer.from(pdfBytes),
+    totalPedidos: pedidos.length,
+    log,
+  };
 }
 
 // ─── FUNÇÃO PRINCIPAL ─────────────────────────────────────────────────────────

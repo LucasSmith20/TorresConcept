@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -352,6 +352,18 @@ export async function getPedidoById(id: number) {
   if (!db) return undefined;
   const result = await db.select().from(pedidos).where(eq(pedidos.id, id)).limit(1);
   return result[0];
+}
+
+export async function getPedidosByIds(ids: number[]) {
+  const db = await getDb();
+  if (!db || ids.length === 0) return [];
+  return db.select().from(pedidos).where(inArray(pedidos.id, ids));
+}
+
+export async function updatePedidoLoteEtiqueta(id: number, loteEtiquetaId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(pedidos).set({ loteEtiquetaId, updatedAt: new Date() }).where(eq(pedidos.id, id));
 }
 
 export async function getPedidoByNumeroPedido(numeroPedido: string) {

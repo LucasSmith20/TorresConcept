@@ -192,7 +192,9 @@ export async function syncPedidosShopee(shopId: string) {
       plataforma: "shopee",
       status: "em_separacao",
       skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
-      dadosExtras: { nfe: nfeExtras },
+      // shopId fica salvo aqui (não há coluna dedicada em `pedidos`) para
+      // permitir agrupar pedidos por loja na hora de gerar etiquetas via API.
+      dadosExtras: { nfe: nfeExtras, shopId },
     });
 
     const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
