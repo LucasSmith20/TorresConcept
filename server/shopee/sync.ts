@@ -1,5 +1,6 @@
 import { callShopApi } from "./client";
 import {
+  createItemPedido,
   createPedido,
   createProduto,
   getPedidoByNumeroPedido,
@@ -7,6 +8,7 @@ import {
   getShopeeLojaByShopId,
   updateShopeeLojaSincronizacao,
 } from "../db";
+import type { NfeDadosExtras } from "../nfe/payload";
 
 /**
  * Pulls the first page of active products from a connected Shopee shop and
@@ -113,12 +115,39 @@ export async function syncPedidosShopee(shopId: string) {
     return { processados: 0, novos: 0, ignorados: 0 };
   }
 
+  // Campos extras pedidos especificamente para conseguir emitir NF-e depois:
+  // valor total pago, frete e CPF do comprador (obrigatorio para a nota).
+  // Nomes de campo do "invoice_data"/"buyer_cpf_id" seguem a doc publica da
+  // Shopee para o Brasil — vale confirmar contra a resposta real da sua loja
+  // na primeira sincronizacao (Registo de Sincronizacoes mostra o log).
   const detailResp = await callShopApi<{
     response?: {
       order_list?: {
         order_sn: string;
-        recipient_address?: { name?: string; full_address?: string };
-        item_list?: { item_sku?: string; model_name?: string }[];
+        total_amount?: number | string;
+        actual_shipping_fee?: number | string;
+        estimated_shipping_fee?: number | string;
+        buyer_cpf_id?: string;
+        invoice_data?: { number?: string; tax_id?: string };
+        recipient_address?: {
+          name?: string;
+          phone?: string;
+          full_address?: string;
+          district?: string;
+          city?: string;
+          state?: string;
+          zipcode?: string;
+        };
+        item_list?: {
+          item_id?: number;
+          item_name?: string;
+          item_sku?: string;
+          model_sku?: string;
+          model_name?: string;
+          model_quantity_purchased?: number;
+          model_discounted_price?: number;
+          model_original_price?: number;
+        }[];
       }[];
     };
     error?: string;
@@ -126,7 +155,7 @@ export async function syncPedidosShopee(shopId: string) {
   }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
     query: {
       order_sn_list: orderSns.join(","),
-      response_optional_fields: "recipient_address,item_list",
+      response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data",
     },
   });
 
@@ -143,6 +172,19 @@ export async function syncPedidosShopee(shopId: string) {
       ignorados += 1;
       continue;
     }
+
+    const cpfCnpjComprador = order.invoice_data?.number || order.invoice_data?.tax_id || order.buyer_cpf_id || undefined;
+    const nfeExtras: NfeDadosExtras = {
+      cpfCnpjComprador,
+      cep: order.recipient_address?.zipcode,
+      bairro: order.recipient_address?.district,
+      cidade: order.recipient_address?.city,
+      uf: order.recipient_address?.state,
+      telefoneComprador: order.recipient_address?.phone,
+      valorTotalPago: order.total_amount !== undefined ? Number(order.total_amount) : undefined,
+      valorFrete: order.actual_shipping_fee !== undefined ? Number(order.actual_shipping_fee) : undefined,
+    };
+
     await createPedido({
       numeroPedido: order.order_sn,
       clienteNome: order.recipient_address?.name,
@@ -150,7 +192,28 @@ export async function syncPedidosShopee(shopId: string) {
       plataforma: "shopee",
       status: "em_separacao",
       skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
+      dadosExtras: { nfe: nfeExtras },
     });
+
+    const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
+    if (pedidoCriado) {
+      for (const item of order.item_list ?? []) {
+        const produto = item.item_id ? await getProdutoByCodigoInterno(`SHOPEE-${item.item_id}`) : undefined;
+        await createItemPedido({
+          pedidoId: pedidoCriado.id,
+          produtoId: produto?.id,
+          skuAnuncio: item.item_sku || item.model_sku || undefined,
+          nomeProduto: item.item_name || item.model_name || undefined,
+          quantidade: item.model_quantity_purchased || 1,
+          precoUnitario: item.model_discounted_price !== undefined
+            ? String(item.model_discounted_price)
+            : item.model_original_price !== undefined
+              ? String(item.model_original_price)
+              : "0.00",
+        });
+      }
+    }
+
     novos += 1;
   }
 

@@ -113,6 +113,9 @@ export const produtos = pgTable("produtos", {
   custoInsumos: decimal("custoInsumos", { precision: 10, scale: 2 }).default("0.00"),
   custoOutros: decimal("custoOutros", { precision: 10, scale: 2 }).default("0.00"),
   precoVenda: decimal("precoVenda", { precision: 10, scale: 2 }).default("0.00"),
+  // Classificação fiscal (NF-e). Se vazio, o emissor usa o NCM padrão da
+  // Configuração Fiscal — mas o ideal é cadastrar o NCM correto por produto.
+  ncm: varchar("ncm", { length: 10 }),
 });
 
 export type Produto = typeof produtos.$inferSelect;
@@ -499,3 +502,81 @@ export const apiLogs = pgTable("api_logs", {
 
 export type ApiLog = typeof apiLogs.$inferSelect;
 export type InsertApiLog = typeof apiLogs.$inferInsert;
+
+// ─── NOTAS FISCAIS (NF-e via Focus NFe) ───────────────────────────────────────
+export const ambienteFiscalEnum = pgEnum("ambiente_fiscal", ["homologacao", "producao"]);
+export const statusNotaFiscalEnum = pgEnum("status_nota_fiscal", [
+  "processando",
+  "autorizada",
+  "erro",
+  "cancelada",
+]);
+
+// Dados do emitente + credenciais da Focus NFe. Uma única linha (empresa
+// única do Torres Concept). O certificado digital A1 fica armazenado no
+// painel da própria Focus NFe (não guardamos o arquivo aqui).
+export const configuracaoFiscal = pgTable("configuracao_fiscal", {
+  id: serial("id").primaryKey(),
+  cnpj: varchar("cnpj", { length: 20 }),
+  razaoSocial: varchar("razaoSocial", { length: 255 }),
+  nomeFantasia: varchar("nomeFantasia", { length: 255 }),
+  inscricaoEstadual: varchar("inscricaoEstadual", { length: 20 }),
+  // 1 Simples Nacional | 2 Simples Nacional (excesso sublimite) | 3 Regime Normal | 4 Simples Nacional - MEI
+  regimeTributario: integer("regimeTributario").default(1).notNull(),
+  logradouro: varchar("logradouro", { length: 255 }),
+  numero: varchar("numero", { length: 20 }),
+  complemento: varchar("complemento", { length: 100 }),
+  bairro: varchar("bairro", { length: 100 }),
+  municipio: varchar("municipio", { length: 100 }),
+  uf: varchar("uf", { length: 2 }),
+  cep: varchar("cep", { length: 10 }),
+  telefone: varchar("telefone", { length: 20 }),
+  email: varchar("email", { length: 320 }),
+  // Token de autenticação (Basic Auth, gerado no painel da Focus NFe) por ambiente.
+  focusTokenHomologacao: text("focusTokenHomologacao"),
+  focusTokenProducao: text("focusTokenProducao"),
+  ambienteAtivo: ambienteFiscalEnum("ambienteAtivo").default("homologacao").notNull(),
+  // Padrões usados na emissão — podem ser sobrescritos por produto (ncm) ou por nota.
+  cfopInterno: varchar("cfopInterno", { length: 10 }).default("5102").notNull(),
+  cfopInterestadual: varchar("cfopInterestadual", { length: 10 }).default("6102").notNull(),
+  csosnPadrao: varchar("csosnPadrao", { length: 10 }).default("102").notNull(),
+  ncmPadrao: varchar("ncmPadrao", { length: 10 }),
+  naturezaOperacaoPadrao: varchar("naturezaOperacaoPadrao", { length: 150 }).default("Venda de mercadoria").notNull(),
+  serieNfe: varchar("serieNfe", { length: 10 }).default("1").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type ConfiguracaoFiscal = typeof configuracaoFiscal.$inferSelect;
+export type InsertConfiguracaoFiscal = typeof configuracaoFiscal.$inferInsert;
+
+export const notasFiscais = pgTable("notas_fiscais", {
+  id: serial("id").primaryKey(),
+  pedidoId: integer("pedidoId").notNull(),
+  ref: varchar("ref", { length: 80 }).notNull().unique(),
+  ambiente: ambienteFiscalEnum("ambiente").notNull(),
+  status: statusNotaFiscalEnum("status").default("processando").notNull(),
+  numero: varchar("numero", { length: 20 }),
+  serie: varchar("serie", { length: 10 }),
+  chaveAcesso: varchar("chaveAcesso", { length: 60 }),
+  protocoloAutorizacao: varchar("protocoloAutorizacao", { length: 60 }),
+  cpfCnpjDestinatario: varchar("cpfCnpjDestinatario", { length: 20 }),
+  nomeDestinatario: varchar("nomeDestinatario", { length: 255 }),
+  valorProdutos: decimal("valorProdutos", { precision: 10, scale: 2 }).notNull(),
+  valorFrete: decimal("valorFrete", { precision: 10, scale: 2 }).default("0.00").notNull(),
+  valorDesconto: decimal("valorDesconto", { precision: 10, scale: 2 }).default("0.00").notNull(),
+  valorTotal: decimal("valorTotal", { precision: 10, scale: 2 }).notNull(),
+  xmlUrl: text("xmlUrl"),
+  pdfUrl: text("pdfUrl"),
+  mensagemErro: text("mensagemErro"),
+  justificativaCancelamento: text("justificativaCancelamento"),
+  dataEmissao: timestamp("dataEmissao").defaultNow().notNull(),
+  dataAutorizacao: timestamp("dataAutorizacao"),
+  dataCancelamento: timestamp("dataCancelamento"),
+  criadoPorId: integer("criadoPorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type NotaFiscal = typeof notasFiscais.$inferSelect;
+export type InsertNotaFiscal = typeof notasFiscais.$inferInsert;

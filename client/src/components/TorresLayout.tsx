@@ -13,6 +13,7 @@ import {
   Package,
   PackageCheck,
   Plug,
+  Receipt,
   RefreshCw,
   ShoppingBag,
   Tag,
@@ -50,6 +51,7 @@ const navGroups: { section: string; items: NavItem[] }[] = [
     items: [
       { href: "/financeiro", label: "Financeiro", icon: Wallet, adminOnly: true },
       { href: "/pagamentos", label: "Folha de Pagamento", icon: Package, adminOnly: true },
+      { href: "/notas-fiscais", label: "Notas Fiscais", icon: Receipt, adminOnly: true },
     ],
   },
   {

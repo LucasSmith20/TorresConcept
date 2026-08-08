@@ -8,6 +8,7 @@ import {
   Eye,
   MapPin,
   Package,
+  Receipt,
   Search,
   Tag,
   Truck,
@@ -15,6 +16,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 const STATUS_OPTIONS = [
   { value: "", label: "Todos" },
@@ -53,12 +56,31 @@ export default function Expedicao() {
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [viewSku, setViewSku] = useState<string | null>(null);
+  const [nfeDialogPedidoId, setNfeDialogPedidoId] = useState<number | null>(null);
+  const [nfeCpf, setNfeCpf] = useState("");
 
   const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
   const { data: produtos } = trpc.produtos.list.useQuery({});
+  const utils = trpc.useUtils();
   const updateStatusMutation = trpc.pedidos.updateStatus.useMutation({
     onSuccess: () => { refetch(); toast.success("Status atualizado!"); },
     onError: (err) => toast.error("Erro: " + err.message),
+  });
+
+  const emitirNfeMutation = trpc.nfe.emitir.useMutation({
+    onSuccess: (nota) => {
+      if (nota?.status === "erro") {
+        toast.error(nota.mensagemErro ?? "Erro ao emitir nota fiscal.");
+      } else if (nota?.status === "autorizada") {
+        toast.success(`NF-e ${nota.numero}/${nota.serie} autorizada!`);
+      } else {
+        toast.success("NF-e enviada para a SEFAZ — acompanhe o status em Notas Fiscais.");
+      }
+      utils.nfe.listar.invalidate();
+      setNfeDialogPedidoId(null);
+      setNfeCpf("");
+    },
+    onError: (err) => toast.error(err.message),
   });
 
   const filtered = pedidos?.filter((p) => {
@@ -211,6 +233,17 @@ export default function Expedicao() {
                             >
                               <Eye size={14} />
                             </button>
+                            <button
+                              onClick={() => {
+                                const extras = (pedido.dadosExtras as { nfe?: { cpfCnpjComprador?: string } } | null) ?? null;
+                                setNfeCpf(extras?.nfe?.cpfCnpjComprador ?? "");
+                                setNfeDialogPedidoId(pedido.id);
+                              }}
+                              title="Emitir NF-e"
+                              className="p-1.5 rounded-lg text-primary hover:bg-primary/10 transition-all"
+                            >
+                              <Receipt size={14} />
+                            </button>
                             {nextStatus && (
                               <button
                                 onClick={() => updateStatusMutation.mutate({ id: pedido.id, status: nextStatus })}
@@ -355,6 +388,44 @@ export default function Expedicao() {
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Emitir NF-e Dialog */}
+      {nfeDialogPedidoId !== null && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+          onClick={() => setNfeDialogPedidoId(null)}
+        >
+          <div className="bg-background rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2">
+              <Receipt size={18} className="text-primary" />
+              <h3 className="font-serif font-semibold text-base text-foreground">Emitir NF-e</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              O valor da nota é calculado a partir dos itens e do valor pago sincronizados do pedido. Confirme (ou informe) o CPF/CNPJ do comprador — é obrigatório para emitir.
+            </p>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">CPF ou CNPJ do comprador</label>
+              <Input
+                placeholder="Somente números"
+                value={nfeCpf}
+                onChange={(e) => setNfeCpf(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setNfeDialogPedidoId(null)}>Cancelar</Button>
+              <Button
+                disabled={nfeCpf.replace(/\D/g, "").length < 11 || emitirNfeMutation.isPending}
+                onClick={() =>
+                  nfeDialogPedidoId !== null &&
+                  emitirNfeMutation.mutate({ pedidoId: nfeDialogPedidoId, cpfCnpjDestinatario: nfeCpf })
+                }
+              >
+                {emitirNfeMutation.isPending ? "Emitindo..." : "Emitir Nota"}
+              </Button>
+            </div>
           </div>
         </div>
       )}

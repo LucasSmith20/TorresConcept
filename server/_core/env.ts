@@ -34,4 +34,10 @@ export const ENV = {
     // to the Integrações screen after the OAuth callback completes.
     frontendUrl: process.env.FRONTEND_URL ?? "",
   },
+  // Focus NFe (emissão de NF-e). Tokens ficam salvos na tabela
+  // configuracao_fiscal via UI; estas envs servem como fallback/override.
+  nfe: {
+    tokenHomologacao: process.env.FOCUS_NFE_TOKEN_HOMOLOGACAO ?? "",
+    tokenProducao: process.env.FOCUS_NFE_TOKEN_PRODUCAO ?? "",
+  },
 };

@@ -88,12 +88,22 @@ import {
   updateReciboAssinado,
   updateReciboStatus,
   updateRegistroPonto,
+  getConfiguracaoFiscal,
+  upsertConfiguracaoFiscal,
+  createNotaFiscal,
+  updateNotaFiscal,
+  getNotaFiscalById,
+  getNotasFiscaisByPedidoId,
+  listNotasFiscais,
 } from "./db";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas } from "./labelGenerator";
 import { syncProdutosShopee, syncPedidosShopee } from "./shopee/sync";
 import { getOrCreateIntegracaoShopee } from "./db";
+import { emitirNfe, consultarNfe, cancelarNfe, resolveFocusUrl } from "./nfe/client";
+import { buildNfePayload, extractNfeDadosExtras, NfePayloadError } from "./nfe/payload";
+import type { Produto } from "../drizzle/schema";
 
 // ─── AUTH ROUTER ──────────────────────────────────────────────────────────────
 const authRouter = router({
@@ -1051,6 +1061,191 @@ const integracoesRouter = router({
   }),
 });
 
+// ─── NOTAS FISCAIS (NF-e via Focus NFe) ────────────────────────────────────────
+const nfeRouter = router({
+  configuracao: router({
+    get: protectedProcedure.query(async () => getConfiguracaoFiscal()),
+    salvar: protectedProcedure
+      .input(
+        z.object({
+          cnpj: z.string().optional(),
+          razaoSocial: z.string().optional(),
+          nomeFantasia: z.string().optional(),
+          inscricaoEstadual: z.string().optional(),
+          regimeTributario: z.number().optional(),
+          logradouro: z.string().optional(),
+          numero: z.string().optional(),
+          complemento: z.string().optional(),
+          bairro: z.string().optional(),
+          municipio: z.string().optional(),
+          uf: z.string().optional(),
+          cep: z.string().optional(),
+          telefone: z.string().optional(),
+          email: z.string().optional(),
+          focusTokenHomologacao: z.string().optional(),
+          focusTokenProducao: z.string().optional(),
+          ambienteAtivo: z.enum(["homologacao", "producao"]).optional(),
+          cfopInterno: z.string().optional(),
+          cfopInterestadual: z.string().optional(),
+          csosnPadrao: z.string().optional(),
+          ncmPadrao: z.string().optional(),
+          naturezaOperacaoPadrao: z.string().optional(),
+          serieNfe: z.string().optional(),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        await upsertConfiguracaoFiscal(input);
+        return { success: true };
+      }),
+  }),
+  listar: protectedProcedure.query(async () => listNotasFiscais()),
+  porPedido: protectedProcedure
+    .input(z.object({ pedidoId: z.number() }))
+    .query(async ({ input }) => getNotasFiscaisByPedidoId(input.pedidoId)),
+  emitir: protectedProcedure
+    .input(z.object({ pedidoId: z.number(), cpfCnpjDestinatario: z.string().optional() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+
+      const config = await getConfiguracaoFiscal();
+      if (!config) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Configure os dados fiscais antes de emitir notas." });
+      }
+      const token = config.ambienteAtivo === "producao" ? config.focusTokenProducao : config.focusTokenHomologacao;
+      if (!token) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Configure o token Focus NFe de ${config.ambienteAtivo} antes de emitir.`,
+        });
+      }
+
+      const pedido = await getPedidoById(input.pedidoId);
+      if (!pedido) throw new TRPCError({ code: "NOT_FOUND", message: "Pedido nao encontrado." });
+      const itens = await getItensPedido(input.pedidoId);
+
+      const produtosPorId = new Map<number, Produto>();
+      for (const item of itens) {
+        if (item.produtoId && !produtosPorId.has(item.produtoId)) {
+          const p = await getProdutoById(item.produtoId);
+          if (p) produtosPorId.set(item.produtoId, p);
+        }
+      }
+
+      let payload: Record<string, unknown>;
+      try {
+        payload = buildNfePayload({
+          pedido,
+          itens,
+          produtosPorId,
+          config,
+          overrideCpfCnpj: input.cpfCnpjDestinatario,
+        });
+      } catch (err) {
+        if (err instanceof NfePayloadError) throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        throw err;
+      }
+
+      const ref = `pedido-${pedido.id}-${Date.now()}`;
+      const notaId = await createNotaFiscal({
+        pedidoId: pedido.id,
+        ref,
+        ambiente: config.ambienteAtivo,
+        status: "processando",
+        cpfCnpjDestinatario: input.cpfCnpjDestinatario || extractNfeDadosExtras(pedido).cpfCnpjComprador,
+        nomeDestinatario: pedido.clienteNome ?? undefined,
+        valorProdutos: String(payload.valor_produtos),
+        valorFrete: String(payload.valor_frete),
+        valorDesconto: String(payload.valor_desconto),
+        valorTotal: String(payload.valor_total),
+        criadoPorId: ctx.user.id,
+      });
+
+      const resp = await emitirNfe(config.ambienteAtivo, token, ref, payload);
+
+      if (resp.status === 201) {
+        await updateNotaFiscal(notaId, {
+          status: "autorizada",
+          numero: resp.data.numero !== undefined ? String(resp.data.numero) : undefined,
+          serie: resp.data.serie !== undefined ? String(resp.data.serie) : undefined,
+          chaveAcesso: resp.data.chave_nfe,
+          protocoloAutorizacao: resp.data.protocolo_autorizacao,
+          xmlUrl: resp.data.caminho_xml_nota_fiscal
+            ? resolveFocusUrl(config.ambienteAtivo, resp.data.caminho_xml_nota_fiscal)
+            : undefined,
+          pdfUrl: resp.data.caminho_danfe ? resolveFocusUrl(config.ambienteAtivo, resp.data.caminho_danfe) : undefined,
+          dataAutorizacao: new Date(),
+        });
+      } else if (resp.status !== 202) {
+        const msg =
+          resp.data.mensagem || resp.data.erros?.[0]?.mensagem || resp.data.mensagem_sefaz || "Erro ao emitir nota fiscal.";
+        await updateNotaFiscal(notaId, { status: "erro", mensagemErro: msg });
+        throw new TRPCError({ code: "BAD_REQUEST", message: msg });
+      }
+      // 202 = processando de forma assincrona; o status final chega via consultarStatus.
+
+      return getNotaFiscalById(notaId);
+    }),
+  consultarStatus: protectedProcedure
+    .input(z.object({ notaFiscalId: z.number() }))
+    .mutation(async ({ input }) => {
+      const nota = await getNotaFiscalById(input.notaFiscalId);
+      if (!nota) throw new TRPCError({ code: "NOT_FOUND" });
+      const config = await getConfiguracaoFiscal();
+      if (!config) throw new TRPCError({ code: "BAD_REQUEST", message: "Configuracao fiscal ausente." });
+      const token = nota.ambiente === "producao" ? config.focusTokenProducao : config.focusTokenHomologacao;
+      if (!token) throw new TRPCError({ code: "BAD_REQUEST", message: "Token Focus NFe ausente para este ambiente." });
+
+      const resp = await consultarNfe(nota.ambiente, token, nota.ref);
+      const statusFocus = resp.data.status;
+
+      if (statusFocus === "autorizado") {
+        await updateNotaFiscal(nota.id, {
+          status: "autorizada",
+          numero: resp.data.numero !== undefined ? String(resp.data.numero) : undefined,
+          serie: resp.data.serie !== undefined ? String(resp.data.serie) : undefined,
+          chaveAcesso: resp.data.chave_nfe,
+          protocoloAutorizacao: resp.data.protocolo_autorizacao,
+          xmlUrl: resp.data.caminho_xml_nota_fiscal
+            ? resolveFocusUrl(nota.ambiente, resp.data.caminho_xml_nota_fiscal)
+            : undefined,
+          pdfUrl: resp.data.caminho_danfe ? resolveFocusUrl(nota.ambiente, resp.data.caminho_danfe) : undefined,
+          dataAutorizacao: new Date(),
+        });
+      } else if (statusFocus === "erro_autorizacao") {
+        const msg = resp.data.mensagem_sefaz || resp.data.mensagem || "Erro na autorizacao da SEFAZ.";
+        await updateNotaFiscal(nota.id, { status: "erro", mensagemErro: msg });
+      }
+      return getNotaFiscalById(nota.id);
+    }),
+  cancelar: protectedProcedure
+    .input(z.object({ notaFiscalId: z.number(), justificativa: z.string().min(15).max(255) }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      const nota = await getNotaFiscalById(input.notaFiscalId);
+      if (!nota) throw new TRPCError({ code: "NOT_FOUND" });
+      if (nota.status !== "autorizada") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "So e possivel cancelar notas autorizadas." });
+      }
+      const config = await getConfiguracaoFiscal();
+      if (!config) throw new TRPCError({ code: "BAD_REQUEST", message: "Configuracao fiscal ausente." });
+      const token = nota.ambiente === "producao" ? config.focusTokenProducao : config.focusTokenHomologacao;
+      if (!token) throw new TRPCError({ code: "BAD_REQUEST", message: "Token Focus NFe ausente para este ambiente." });
+
+      const resp = await cancelarNfe(nota.ambiente, token, nota.ref, input.justificativa);
+      if (!resp.ok) {
+        const msg = resp.data.mensagem || resp.data.erros?.[0]?.mensagem || "Erro ao cancelar nota fiscal.";
+        throw new TRPCError({ code: "BAD_REQUEST", message: msg });
+      }
+      await updateNotaFiscal(nota.id, {
+        status: "cancelada",
+        justificativaCancelamento: input.justificativa,
+        dataCancelamento: new Date(),
+      });
+      return getNotaFiscalById(nota.id);
+    }),
+});
+
 // ─── FINANCEIRO ROUTER ─────────────────────────────────────────────────────────
 const financeiroRouter = router({
   resumo: protectedProcedure.query(async () => {
@@ -1230,6 +1425,7 @@ export const appRouter = router({
   integracoes: integracoesRouter,
   financeiro: financeiroRouter,
   api: apiRouter,
+  nfe: nfeRouter,
 });
 
 export type AppRouter = typeof appRouter;

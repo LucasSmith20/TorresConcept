@@ -27,6 +27,8 @@ import {
   shopeeLojas,
   solicitacoesVale,
   users,
+  configuracaoFiscal,
+  notasFiscais,
   type InsertApiKey,
   type InsertShopeeLoja,
   type InsertAtestado,
@@ -47,6 +49,8 @@ import {
   type InsertRecompra,
   type InsertRegistroPonto,
   type InsertSolicitacaoVale,
+  type InsertConfiguracaoFiscal,
+  type InsertNotaFiscal,
   type User,
 } from "../drizzle/schema";
 
@@ -376,6 +380,12 @@ export async function getItensPedido(pedidoId: number) {
   const db = await getDb();
   if (!db) return [];
   return db.select().from(itensPedido).where(eq(itensPedido.pedidoId, pedidoId));
+}
+
+export async function createItemPedido(data: InsertItemPedido) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(itensPedido).values(data);
 }
 
 // ─── LOTES DE ETIQUETAS ───────────────────────────────────────────────────────
@@ -1119,4 +1129,89 @@ export async function desativarShopeeLoja(shopId: string) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
   await db.update(shopeeLojas).set({ ativo: false, updatedAt: new Date() }).where(eq(shopeeLojas.shopId, shopId));
+}
+
+// ─── FISCAL: CONFIGURAÇÃO (dados do emitente + credenciais Focus NFe) ────────
+export async function getConfiguracaoFiscal() {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(configuracaoFiscal).limit(1);
+  return result[0];
+}
+
+export async function upsertConfiguracaoFiscal(data: Partial<InsertConfiguracaoFiscal>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const existing = await getConfiguracaoFiscal();
+  if (existing) {
+    await db
+      .update(configuracaoFiscal)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(configuracaoFiscal.id, existing.id));
+    return existing.id;
+  }
+  const result = await db.insert(configuracaoFiscal).values(data as InsertConfiguracaoFiscal);
+  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+}
+
+// ─── FISCAL: NOTAS FISCAIS ─────────────────────────────────────────────────────
+export async function createNotaFiscal(data: InsertNotaFiscal) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.insert(notasFiscais).values(data);
+  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+}
+
+export async function updateNotaFiscal(id: number, data: Partial<InsertNotaFiscal>) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(notasFiscais).set({ ...data, updatedAt: new Date() }).where(eq(notasFiscais.id, id));
+}
+
+export async function getNotaFiscalById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(notasFiscais).where(eq(notasFiscais.id, id)).limit(1);
+  return result[0];
+}
+
+export async function getNotaFiscalByRef(ref: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(notasFiscais).where(eq(notasFiscais.ref, ref)).limit(1);
+  return result[0];
+}
+
+export async function getNotasFiscaisByPedidoId(pedidoId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(notasFiscais).where(eq(notasFiscais.pedidoId, pedidoId)).orderBy(desc(notasFiscais.createdAt));
+}
+
+export async function listNotasFiscais() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: notasFiscais.id,
+      pedidoId: notasFiscais.pedidoId,
+      ref: notasFiscais.ref,
+      ambiente: notasFiscais.ambiente,
+      status: notasFiscais.status,
+      numero: notasFiscais.numero,
+      serie: notasFiscais.serie,
+      chaveAcesso: notasFiscais.chaveAcesso,
+      nomeDestinatario: notasFiscais.nomeDestinatario,
+      valorTotal: notasFiscais.valorTotal,
+      xmlUrl: notasFiscais.xmlUrl,
+      pdfUrl: notasFiscais.pdfUrl,
+      mensagemErro: notasFiscais.mensagemErro,
+      dataEmissao: notasFiscais.dataEmissao,
+      dataCancelamento: notasFiscais.dataCancelamento,
+      numeroPedido: pedidos.numeroPedido,
+    })
+    .from(notasFiscais)
+    .leftJoin(pedidos, eq(notasFiscais.pedidoId, pedidos.id))
+    .orderBy(desc(notasFiscais.createdAt))
+    .limit(200);
 }
