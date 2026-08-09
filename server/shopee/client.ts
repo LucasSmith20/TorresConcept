@@ -1,5 +1,21 @@
 import crypto from "crypto";
+import { ProxyAgent, type Dispatcher } from "undici";
 import { ENV } from "../_core/env";
+
+/**
+ * Se SHOPEE_PROXY_URL estiver configurado, todas as chamadas servidor-a-
+ * servidor pra Shopee passam por esse proxy (que deve ter IP de saída
+ * fixo) — necessário pro IP Whitelist declarado no Go Live pra liberar
+ * dados sensíveis desmascarados. Sem a env, comportamento inalterado.
+ */
+let proxyDispatcher: Dispatcher | undefined;
+function getProxyDispatcher(): Dispatcher | undefined {
+  if (!ENV.shopee.proxyUrl) return undefined;
+  if (!proxyDispatcher) proxyDispatcher = new ProxyAgent(ENV.shopee.proxyUrl);
+  return proxyDispatcher;
+}
+
+type FetchInitComDispatcher = RequestInit & { dispatcher?: Dispatcher };
 
 /**
  * Thin client for the Shopee Open Platform v2 API.
@@ -95,7 +111,8 @@ export async function exchangeCodeForToken(code: string, shopId: string): Promis
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code, shop_id: Number(shopId), partner_id: partnerId }),
-  });
+    dispatcher: getProxyDispatcher(),
+  } as FetchInitComDispatcher);
   return res.json();
 }
 
@@ -109,7 +126,8 @@ export async function refreshShopToken(shopId: string, refreshToken: string): Pr
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ shop_id: Number(shopId), refresh_token: refreshToken, partner_id: partnerId }),
-  });
+    dispatcher: getProxyDispatcher(),
+  } as FetchInitComDispatcher);
   return res.json();
 }
 
@@ -142,7 +160,8 @@ export async function callShopApi<T = any>(
     method,
     headers: { "Content-Type": "application/json" },
     body: method === "POST" && options.body ? JSON.stringify(options.body) : undefined,
-  });
+    dispatcher: getProxyDispatcher(),
+  } as FetchInitComDispatcher);
   return res.json();
 }
 
@@ -175,7 +194,8 @@ export async function callShopApiBinary(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  });
+    dispatcher: getProxyDispatcher(),
+  } as FetchInitComDispatcher);
 
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {

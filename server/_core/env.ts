@@ -33,6 +33,13 @@ export const ENV = {
     // Base URL of the deployed frontend, used to redirect the seller back
     // to the Integrações screen after the OAuth callback completes.
     frontendUrl: process.env.FRONTEND_URL ?? "",
+    // Opcional: URL de um proxy HTTP(S) com IP de saída fixo (ex:
+    // "http://usuario:senha@1.2.3.4:8080"), usado apenas nas chamadas
+    // servidor-a-servidor pra API da Shopee — necessário pro IP Whitelist
+    // exigido pra acessar dados sensíveis (endereço/telefone/CPF do
+    // comprador) em produção. Se vazio, as chamadas saem direto (sem proxy),
+    // como hoje — comportamento inalterado em sandbox/dev.
+    proxyUrl: process.env.SHOPEE_PROXY_URL ?? "",
   },
   // Focus NFe (emissão de NF-e). Tokens ficam salvos na tabela
   // configuracao_fiscal via UI; estas envs servem como fallback/override.
