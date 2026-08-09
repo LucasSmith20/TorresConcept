@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Clock, Pencil, Trash2, Users, CheckCircle2, AlertCircle } from "lucide-react";
+import { Clock, Pencil, Trash2, Users, CheckCircle2, AlertCircle, Wallet, Check, X } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
 
@@ -44,6 +44,25 @@ function formatDateTime(d: Date | string) {
 
 function formatDate(d: Date | string) {
   return new Date(d).toLocaleDateString("pt-BR");
+}
+
+const VALE_STATUS_LABELS: Record<string, string> = {
+  pendente: "Pendente",
+  aprovado: "Aprovado",
+  rejeitado: "Rejeitado",
+  pago: "Pago",
+};
+
+const VALE_STATUS_COLORS: Record<string, string> = {
+  pendente: "bg-amber-500/15 text-amber-400",
+  aprovado: "bg-green-500/15 text-green-400",
+  rejeitado: "bg-red-500/15 text-red-400",
+  pago: "bg-blue-500/15 text-blue-400",
+};
+
+function formatMoeda(v: string | number) {
+  const n = typeof v === "string" ? parseFloat(v) : v;
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
 function calcHoras(registros: { tipo: string; dataHora: Date | string }[]) {
@@ -87,6 +106,25 @@ export default function PontoAdmin() {
     onSuccess: () => { toast.success("Registro removido!"); utils.pontoAdmin.todos.invalidate(); },
     onError: (e) => toast.error(e.message),
   });
+
+  const { data: vales, isLoading: valesLoading } = trpc.pontoAdmin.valesTodos.useQuery();
+
+  const aprovarValeMutation = trpc.pontoAdmin.aprovarVale.useMutation({
+    onSuccess: () => {
+      toast.success("Vale aprovado e lançado na Folha de Pagamento!");
+      utils.pontoAdmin.valesTodos.invalidate();
+      utils.pagamentos.list.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const rejeitarValeMutation = trpc.pontoAdmin.rejeitarVale.useMutation({
+    onSuccess: () => { toast.success("Vale rejeitado."); utils.pontoAdmin.valesTodos.invalidate(); },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const valesPendentes = useMemo(() => (vales ?? []).filter((v) => v.status === "pendente"), [vales]);
+  const valesHistorico = useMemo(() => (vales ?? []).filter((v) => v.status !== "pendente").slice(0, 10), [vales]);
 
   if (me?.role !== "admin") {
     return (
@@ -173,6 +211,90 @@ export default function PontoAdmin() {
             <Button variant="ghost" size="sm" onClick={() => { setFilterUser("todos"); setFilterDate(""); }}>
               Limpar filtros
             </Button>
+          )}
+        </div>
+
+        {/* Vales */}
+        <div className="space-y-3">
+          <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+            <Wallet size={14} /> Solicitações de Vale
+            {valesPendentes.length > 0 && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400">
+                {valesPendentes.length} pendente{valesPendentes.length > 1 ? "s" : ""}
+              </span>
+            )}
+          </h3>
+
+          {valesLoading && (
+            <div className="flex items-center justify-center py-8">
+              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            </div>
+          )}
+
+          {!valesLoading && valesPendentes.length === 0 && (
+            <div className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+              Nenhuma solicitação de vale pendente no momento.
+            </div>
+          )}
+
+          {valesPendentes.length > 0 && (
+            <div className="rounded-xl border border-border bg-card divide-y divide-border/50 overflow-hidden">
+              {valesPendentes.map((v) => (
+                <div key={v.id} className="flex items-center justify-between px-4 py-3">
+                  <div>
+                    <p className="text-sm font-medium">{v.usuarioNome ?? `Utilizador ${v.usuarioId}`}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatMoeda(v.valor)} · {v.createdAt ? formatDate(v.createdAt) : ""}
+                      {v.motivo && <span className="italic"> — "{v.motivo}"</span>}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 text-red-400 hover:text-red-400 border-red-500/30 hover:bg-red-500/10"
+                      disabled={rejeitarValeMutation.isPending || aprovarValeMutation.isPending}
+                      onClick={() => {
+                        if (confirm(`Rejeitar o vale de ${formatMoeda(v.valor)} de ${v.usuarioNome}?`)) {
+                          rejeitarValeMutation.mutate({ id: v.id });
+                        }
+                      }}
+                    >
+                      <X size={12} /> Rejeitar
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-7 gap-1"
+                      disabled={aprovarValeMutation.isPending || rejeitarValeMutation.isPending}
+                      onClick={() => {
+                        if (confirm(`Aprovar o vale de ${formatMoeda(v.valor)} para ${v.usuarioNome}? Isso já lança o pagamento na Folha.`)) {
+                          aprovarValeMutation.mutate({ id: v.id });
+                        }
+                      }}
+                    >
+                      <Check size={12} /> Aprovar
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {valesHistorico.length > 0 && (
+            <div className="rounded-xl border border-border bg-card divide-y divide-border/50 overflow-hidden">
+              {valesHistorico.map((v) => (
+                <div key={v.id} className="flex items-center justify-between px-4 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${VALE_STATUS_COLORS[v.status] ?? "bg-muted text-muted-foreground"}`}>
+                      {VALE_STATUS_LABELS[v.status] ?? v.status}
+                    </span>
+                    <span className="text-sm">{v.usuarioNome ?? `Utilizador ${v.usuarioId}`}</span>
+                    <span className="text-xs text-muted-foreground">{formatMoeda(v.valor)}</span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{v.createdAt ? formatDate(v.createdAt) : ""}</span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 

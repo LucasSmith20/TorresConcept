@@ -521,6 +521,38 @@ export async function createSolicitacaoVale(data: InsertSolicitacaoVale) {
   await db.insert(solicitacoesVale).values(data);
 }
 
+export async function listSolicitacoesValeComUsuario() {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: solicitacoesVale.id,
+      usuarioId: solicitacoesVale.usuarioId,
+      usuarioNome: users.name,
+      valor: solicitacoesVale.valor,
+      motivo: solicitacoesVale.motivo,
+      status: solicitacoesVale.status,
+      aprovadoPorId: solicitacoesVale.aprovadoPorId,
+      createdAt: solicitacoesVale.createdAt,
+    })
+    .from(solicitacoesVale)
+    .leftJoin(users, eq(solicitacoesVale.usuarioId, users.id))
+    .orderBy(desc(solicitacoesVale.createdAt));
+}
+
+export async function getSolicitacaoValeById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(solicitacoesVale).where(eq(solicitacoesVale.id, id)).limit(1);
+  return result[0];
+}
+
+export async function updateSolicitacaoValeStatus(id: number, status: "pendente" | "aprovado" | "rejeitado" | "pago", aprovadoPorId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(solicitacoesVale).set({ status, aprovadoPorId, updatedAt: new Date() }).where(eq(solicitacoesVale.id, id));
+}
+
 // ─── ATESTADOS ────────────────────────────────────────────────────────────────
 export async function createAtestado(data: InsertAtestado) {
   const db = await getDb();

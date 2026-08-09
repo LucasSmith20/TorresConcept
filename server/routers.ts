@@ -116,6 +116,9 @@ import {
   getProdutosComTendencia,
   getDespesasPorCategoria,
   getDespesasPorMes,
+  listSolicitacoesValeComUsuario,
+  getSolicitacaoValeById,
+  updateSolicitacaoValeStatus,
 } from "./db";
 import { getPrevisaoVendas, getSaudeEmpresa, getDicas } from "./analytics";
 import { storagePut } from "./storage";
@@ -1025,6 +1028,48 @@ const pontoAdminRouter = router({
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
       await deleteRegistroPonto(input.id);
+      return { success: true };
+    }),
+  valesTodos: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+    return listSolicitacoesValeComUsuario();
+  }),
+  aprovarVale: protectedProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      const solicitacao = await getSolicitacaoValeById(input.id);
+      if (!solicitacao) throw new TRPCError({ code: "NOT_FOUND" });
+      if (solicitacao.status !== "pendente") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Esta solicitação já foi analisada" });
+      }
+      await updateSolicitacaoValeStatus(input.id, "aprovado", ctx.user.id);
+      // Aprovar já gera o lançamento correspondente na Folha de Pagamento,
+      // para não precisar lançar o vale manualmente depois.
+      await createPagamentoFuncionario({
+        usuarioId: solicitacao.usuarioId,
+        tipo: "vale",
+        valorBruto: solicitacao.valor,
+        descontos: "0.00",
+        totalLiquido: solicitacao.valor,
+        dataPagamento: new Date(),
+        formaPagamento: "PIX",
+        observacoes: solicitacao.motivo ? `Vale aprovado: ${solicitacao.motivo}` : "Vale aprovado",
+        status: "pendente",
+        registradoPorId: ctx.user.id,
+      });
+      return { success: true };
+    }),
+  rejeitarVale: protectedProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+      const solicitacao = await getSolicitacaoValeById(input.id);
+      if (!solicitacao) throw new TRPCError({ code: "NOT_FOUND" });
+      if (solicitacao.status !== "pendente") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Esta solicitação já foi analisada" });
+      }
+      await updateSolicitacaoValeStatus(input.id, "rejeitado", ctx.user.id);
       return { success: true };
     }),
 });
