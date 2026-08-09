@@ -958,6 +958,36 @@ export async function gerarEtiquetasViaApiShopee(
   };
 }
 
+// ─── GERAÇÃO EM MASSA — SÓ ETIQUETA PERSONALIZADA TORRES CONCEPT ─────────────
+// Usada quando não há (ou não se quer usar) o documento oficial da Shopee —
+// ex: pedidos de teste manuais, ou impressão rápida só da etiqueta interna.
+export interface PedidoParaEtiquetaCustom {
+  orderId: string;
+  recipient: string;
+  sku: string;
+  qty: number;
+}
+
+export async function gerarEtiquetasCustomLote(pedidos: PedidoParaEtiquetaCustom[]): Promise<Buffer> {
+  const logoTorresPath = getLogoPath(LOGO_TORRES_CANDIDATES);
+  const logoShopeePath = getLogoPath(LOGO_SHOPEE_CANDIDATES);
+
+  const buffers: Buffer[] = [];
+  for (const pedido of pedidos) {
+    const sku = limparSku(pedido.sku);
+    const png = await renderizarEtiquetaTorres(
+      logoTorresPath,
+      logoShopeePath,
+      pedido.recipient || "Cliente",
+      sku,
+      pedido.qty,
+      pedido.orderId
+    );
+    buffers.push(png);
+  }
+  return gerarPdfDeBuffers(buffers);
+}
+
 // ─── FUNÇÃO PRINCIPAL ─────────────────────────────────────────────────────────
 export async function gerarEtiquetas(
   orders: OrderItem[],

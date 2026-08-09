@@ -7,6 +7,8 @@ import {
   DollarSign,
   Eye,
   FlaskConical,
+  Layers,
+  Loader2,
   MapPin,
   Package,
   Plus,
@@ -55,6 +57,25 @@ function fmt(val: string | null | undefined) {
   return parseFloat(val).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+function baixarOuAbrirPdf(opts: { pdfUrl?: string; pdfBase64?: string; nomeArquivo: string }) {
+  if (opts.pdfUrl) {
+    window.open(opts.pdfUrl, "_blank");
+    return;
+  }
+  if (opts.pdfBase64) {
+    const byteChars = atob(opts.pdfBase64);
+    const byteArray = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
+    const blob = new Blob([byteArray], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = opts.nomeArquivo;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}
+
 const novoPedidoTesteInicial = () => ({
   numeroPedido: `TESTE-${Date.now().toString().slice(-8)}`,
   clienteNome: "Cliente de Teste",
@@ -79,6 +100,8 @@ export default function Expedicao() {
   const [nfeCpf, setNfeCpf] = useState("");
   const [showPedidoTeste, setShowPedidoTeste] = useState(false);
   const [pedidoTeste, setPedidoTeste] = useState(novoPedidoTesteInicial());
+  const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [nfeLoteResultado, setNfeLoteResultado] = useState<{ pedidoId: number; sucesso: boolean; mensagem: string }[] | null>(null);
 
   const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
   const { data: produtos } = trpc.produtos.list.useQuery({});
@@ -113,6 +136,44 @@ export default function Expedicao() {
     },
     onError: (err) => toast.error(err.message),
   });
+
+  const emitirLoteMutation = trpc.nfe.emitirLote.useMutation({
+    onSuccess: (resultados) => {
+      const sucesso = resultados.filter((r) => r.sucesso).length;
+      const erro = resultados.length - sucesso;
+      if (erro === 0) toast.success(`${sucesso} nota(s) processada(s) com sucesso!`);
+      else toast.warning(`${sucesso} com sucesso, ${erro} com erro — veja o detalhe abaixo.`);
+      setNfeLoteResultado(resultados);
+      utils.nfe.listar.invalidate();
+      refetch();
+    },
+    onError: (err) => toast.error("Erro: " + err.message),
+  });
+
+  const gerarShopeeLoteMutation = trpc.etiquetas.gerarViaShopeeApi.useMutation({
+    onSuccess: (data) => {
+      baixarOuAbrirPdf({ pdfUrl: data.pdfUrl, pdfBase64: data.pdfBase64, nomeArquivo: `etiquetas-shopee-${data.loteId}.pdf` });
+      const semSucesso = data.totalPedidos - data.processados;
+      if (semSucesso > 0) toast.warning(`${data.processados} etiqueta(s) gerada(s), ${semSucesso} com problema — veja o lote em Etiquetas.`);
+      else toast.success(`${data.processados} etiqueta(s) Shopee gerada(s)!`);
+      refetch();
+      setSelecionados([]);
+    },
+    onError: (err) => toast.error("Erro ao gerar etiquetas Shopee: " + err.message),
+  });
+
+  const gerarCustomLoteMutation = trpc.etiquetas.gerarCustomLote.useMutation({
+    onSuccess: (data) => {
+      baixarOuAbrirPdf({ pdfUrl: data.pdfUrl, pdfBase64: data.pdfBase64, nomeArquivo: `etiquetas-torres-concept-${Date.now()}.pdf` });
+      toast.success(`${data.total} etiqueta(s) Torres Concept gerada(s)!`);
+      setSelecionados([]);
+    },
+    onError: (err) => toast.error("Erro ao gerar etiquetas: " + err.message),
+  });
+
+  const toggleSelecionado = (id: number) => {
+    setSelecionados((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   const updatePedidoTesteItem = (idx: number, patch: Partial<{ produtoId: number; quantidade: number; precoUnitario: string }>) => {
     setPedidoTeste((p) => {
@@ -162,6 +223,11 @@ export default function Expedicao() {
       (p.clienteNome ?? "").toLowerCase().includes(s)
     );
   }) ?? [];
+
+  const toggleSelecionarTodos = () => {
+    if (selecionados.length === filtered.length && filtered.length > 0) setSelecionados([]);
+    else setSelecionados(filtered.map((p) => p.id));
+  };
 
   const getNextStatus = (current: StatusType): StatusType | null => {
     const idx = STATUS_FLOW.indexOf(current);
@@ -247,12 +313,99 @@ export default function Expedicao() {
           </button>
         </div>
 
+        {/* Bulk Actions Toolbar */}
+        {selecionados.length > 0 && (
+          <div className="card-premium p-3 flex flex-wrap items-center gap-3 bg-primary/5 border-primary/20">
+            <span className="text-sm font-semibold text-foreground px-1">
+              {selecionados.length} pedido(s) selecionado(s)
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={emitirLoteMutation.isPending}
+              onClick={() => { setNfeLoteResultado(null); emitirLoteMutation.mutate({ pedidoIds: selecionados }); }}
+              className="gap-1.5"
+            >
+              {emitirLoteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Receipt size={14} />}
+              Emitir NF-e em massa
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={gerarShopeeLoteMutation.isPending}
+              onClick={() => gerarShopeeLoteMutation.mutate({ pedidoIds: selecionados })}
+              className="gap-1.5"
+            >
+              {gerarShopeeLoteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Tag size={14} />}
+              Gerar Etiquetas Shopee
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={gerarCustomLoteMutation.isPending}
+              onClick={() => gerarCustomLoteMutation.mutate({ pedidoIds: selecionados })}
+              className="gap-1.5"
+            >
+              {gerarCustomLoteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Layers size={14} />}
+              Gerar Nossas Etiquetas
+            </Button>
+            <button
+              onClick={() => { setSelecionados([]); setNfeLoteResultado(null); }}
+              className="ml-auto text-xs text-muted-foreground hover:text-foreground transition-colors px-2"
+            >
+              Limpar seleção
+            </button>
+          </div>
+        )}
+
+        {/* Resultado NF-e em Massa */}
+        {nfeLoteResultado && (
+          <div className="card-premium p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-serif font-semibold text-sm text-foreground">Resultado da emissão em massa</h3>
+              <button onClick={() => setNfeLoteResultado(null)} className="p-1 rounded-lg hover:bg-muted transition-colors">
+                <X size={14} className="text-muted-foreground" />
+              </button>
+            </div>
+            <div className="space-y-1.5 max-h-56 overflow-y-auto">
+              {nfeLoteResultado.map((r) => {
+                const pedido = pedidos?.find((p) => p.id === r.pedidoId);
+                return (
+                  <div
+                    key={r.pedidoId}
+                    className={cn(
+                      "flex items-start gap-2 text-xs p-2 rounded-lg",
+                      r.sucesso ? "bg-green-50 dark:bg-green-900/10" : "bg-red-50 dark:bg-red-900/10"
+                    )}
+                  >
+                    {r.sucesso
+                      ? <CheckCircle2 size={12} className="text-green-500 mt-0.5 shrink-0" />
+                      : <X size={12} className="text-red-500 mt-0.5 shrink-0" />}
+                    <span>
+                      <span className="font-mono font-medium">{pedido?.numeroPedido ?? `#${r.pedidoId}`}</span>
+                      {" — "}{r.mensagem}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Pedidos Table */}
         <div className="card-premium overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/50">
+                  <th className="px-4 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={filtered.length > 0 && selecionados.length === filtered.length}
+                      onChange={toggleSelecionarTodos}
+                      className="rounded border-border cursor-pointer"
+                    />
+                  </th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Pedido</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider hidden sm:table-cell">Rastreio</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider hidden md:table-cell">Cliente</th>
@@ -264,7 +417,7 @@ export default function Expedicao() {
               <tbody className="divide-y divide-border">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-12 text-muted-foreground text-sm">
+                    <td colSpan={7} className="text-center py-12 text-muted-foreground text-sm">
                       {pedidos?.length === 0 ? "Nenhum pedido importado ainda. Gere etiquetas para importar pedidos." : "Nenhum pedido encontrado com os filtros aplicados."}
                     </td>
                   </tr>
@@ -274,7 +427,15 @@ export default function Expedicao() {
                     const nextStatus = getNextStatus(currentStatus);
                     const hasProduto = !!findProdutoBySku(pedido.skuPrincipal);
                     return (
-                      <tr key={pedido.id} className="hover:bg-muted/30 transition-colors">
+                      <tr key={pedido.id} className={cn("hover:bg-muted/30 transition-colors", selecionados.includes(pedido.id) && "bg-primary/5")}>
+                        <td className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={selecionados.includes(pedido.id)}
+                            onChange={() => toggleSelecionado(pedido.id)}
+                            className="rounded border-border cursor-pointer"
+                          />
+                        </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1.5">
                             <p className="font-mono text-xs font-medium text-foreground">{pedido.numeroPedido}</p>
