@@ -6,11 +6,14 @@ import {
   ChevronDown,
   DollarSign,
   Eye,
+  FlaskConical,
   MapPin,
   Package,
+  Plus,
   Receipt,
   Search,
   Tag,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
@@ -52,18 +55,46 @@ function fmt(val: string | null | undefined) {
   return parseFloat(val).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+const novoPedidoTesteInicial = () => ({
+  numeroPedido: `TESTE-${Date.now().toString().slice(-8)}`,
+  clienteNome: "Cliente de Teste",
+  itens: [{ produtoId: 0, quantidade: 1, precoUnitario: "" }],
+  cpfCnpjComprador: "",
+  telefoneComprador: "",
+  cep: "",
+  logradouro: "",
+  numero: "",
+  bairro: "",
+  cidade: "",
+  uf: "",
+  valorFrete: "",
+  valorDesconto: "",
+});
+
 export default function Expedicao() {
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [viewSku, setViewSku] = useState<string | null>(null);
   const [nfeDialogPedidoId, setNfeDialogPedidoId] = useState<number | null>(null);
   const [nfeCpf, setNfeCpf] = useState("");
+  const [showPedidoTeste, setShowPedidoTeste] = useState(false);
+  const [pedidoTeste, setPedidoTeste] = useState(novoPedidoTesteInicial());
 
   const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
   const { data: produtos } = trpc.produtos.list.useQuery({});
   const utils = trpc.useUtils();
   const updateStatusMutation = trpc.pedidos.updateStatus.useMutation({
     onSuccess: () => { refetch(); toast.success("Status atualizado!"); },
+    onError: (err) => toast.error("Erro: " + err.message),
+  });
+
+  const criarManualMutation = trpc.pedidos.criarManual.useMutation({
+    onSuccess: (res) => {
+      toast.success(`Pedido de teste #${res.pedidoId} criado! Já aparece na lista abaixo.`);
+      refetch();
+      setShowPedidoTeste(false);
+      setPedidoTeste(novoPedidoTesteInicial());
+    },
     onError: (err) => toast.error("Erro: " + err.message),
   });
 
@@ -82,6 +113,45 @@ export default function Expedicao() {
     },
     onError: (err) => toast.error(err.message),
   });
+
+  const updatePedidoTesteItem = (idx: number, patch: Partial<{ produtoId: number; quantidade: number; precoUnitario: string }>) => {
+    setPedidoTeste((p) => {
+      const itens = [...p.itens];
+      itens[idx] = { ...itens[idx], ...patch };
+      return { ...p, itens };
+    });
+  };
+
+  const addPedidoTesteItem = () => {
+    setPedidoTeste((p) => ({ ...p, itens: [...p.itens, { produtoId: 0, quantidade: 1, precoUnitario: "" }] }));
+  };
+
+  const removePedidoTesteItem = (idx: number) => {
+    setPedidoTeste((p) => ({ ...p, itens: p.itens.filter((_, i) => i !== idx) }));
+  };
+
+  const submitPedidoTeste = () => {
+    const itensValidos = pedidoTeste.itens.filter((i) => i.produtoId > 0 && i.precoUnitario);
+    if (itensValidos.length === 0) {
+      toast.error("Selecione ao menos um produto com preço.");
+      return;
+    }
+    criarManualMutation.mutate({
+      numeroPedido: pedidoTeste.numeroPedido,
+      clienteNome: pedidoTeste.clienteNome,
+      itens: itensValidos.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, precoUnitario: i.precoUnitario })),
+      cpfCnpjComprador: pedidoTeste.cpfCnpjComprador || undefined,
+      telefoneComprador: pedidoTeste.telefoneComprador || undefined,
+      cep: pedidoTeste.cep || undefined,
+      logradouro: pedidoTeste.logradouro || undefined,
+      numero: pedidoTeste.numero || undefined,
+      bairro: pedidoTeste.bairro || undefined,
+      cidade: pedidoTeste.cidade || undefined,
+      uf: pedidoTeste.uf || undefined,
+      valorFrete: pedidoTeste.valorFrete ? Number(pedidoTeste.valorFrete) : undefined,
+      valorDesconto: pedidoTeste.valorDesconto ? Number(pedidoTeste.valorDesconto) : undefined,
+    });
+  };
 
   const filtered = pedidos?.filter((p) => {
     if (!search) return true;
@@ -168,6 +238,13 @@ export default function Expedicao() {
             </select>
             <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           </div>
+          <button
+            onClick={() => setShowPedidoTeste(true)}
+            className="flex items-center gap-2 px-4 py-2.5 border border-dashed border-primary/40 text-primary rounded-xl text-sm font-semibold hover:bg-primary/5 transition-all shrink-0"
+            title="Criar um pedido fictício para testar etiqueta e NF-e sem depender do sandbox da Shopee"
+          >
+            <FlaskConical size={15} /> Pedido de Teste
+          </button>
         </div>
 
         {/* Pedidos Table */}
@@ -199,7 +276,14 @@ export default function Expedicao() {
                     return (
                       <tr key={pedido.id} className="hover:bg-muted/30 transition-colors">
                         <td className="px-4 py-3">
-                          <p className="font-mono text-xs font-medium text-foreground">{pedido.numeroPedido}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-mono text-xs font-medium text-foreground">{pedido.numeroPedido}</p>
+                            {(pedido.dadosExtras as { manual?: boolean } | null)?.manual && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400">
+                                <FlaskConical size={9} /> TESTE
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[10px] text-muted-foreground capitalize">{pedido.plataforma}</p>
                         </td>
                         <td className="px-4 py-3 hidden sm:table-cell">
@@ -424,6 +508,132 @@ export default function Expedicao() {
                 }
               >
                 {emitirNfeMutation.isPending ? "Emitindo..." : "Emitir Nota"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pedido de Teste Dialog */}
+      {showPedidoTeste && (
+        <div
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
+          onClick={() => setShowPedidoTeste(false)}
+        >
+          <div
+            className="bg-background rounded-2xl shadow-2xl max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FlaskConical size={18} className="text-primary" />
+                <h3 className="font-serif font-semibold text-base text-foreground">Pedido de Teste</h3>
+              </div>
+              <button onClick={() => setShowPedidoTeste(false)} className="p-1.5 rounded-lg hover:bg-muted transition-colors">
+                <X size={16} className="text-muted-foreground" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Cria um pedido fictício direto no sistema (não passa pela Shopee) para você testar etiqueta, expedição e emissão de NF-e em homologação enquanto o sandbox da Shopee não libera.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Número do pedido</label>
+                <Input value={pedidoTeste.numeroPedido} onChange={(e) => setPedidoTeste((p) => ({ ...p, numeroPedido: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Nome do cliente</label>
+                <Input value={pedidoTeste.clienteNome} onChange={(e) => setPedidoTeste((p) => ({ ...p, clienteNome: e.target.value }))} />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-foreground">Itens</label>
+              {pedidoTeste.itens.map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <select
+                    value={item.produtoId}
+                    onChange={(e) => {
+                      const produtoId = Number(e.target.value);
+                      const produto = produtos?.find((p) => p.id === produtoId);
+                      updatePedidoTesteItem(idx, { produtoId, precoUnitario: produto?.precoVenda ?? item.precoUnitario });
+                    }}
+                    className="flex-1 appearance-none px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                  >
+                    <option value={0}>Selecionar produto</option>
+                    {produtos?.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    value={item.quantidade}
+                    onChange={(e) => updatePedidoTesteItem(idx, { quantidade: Number(e.target.value) })}
+                    className="w-16 px-2 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Preço"
+                    value={item.precoUnitario}
+                    onChange={(e) => updatePedidoTesteItem(idx, { precoUnitario: e.target.value })}
+                    className="w-20 px-2 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  {pedidoTeste.itens.length > 1 && (
+                    <button onClick={() => removePedidoTesteItem(idx)} className="p-1.5 text-muted-foreground hover:text-destructive transition-colors">
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button onClick={addPedidoTesteItem} className="flex items-center gap-1 text-xs text-primary hover:underline">
+                <Plus size={12} /> Adicionar item
+              </button>
+            </div>
+
+            <details className="text-xs">
+              <summary className="cursor-pointer font-medium text-foreground select-none">
+                Dados para NF-e (opcional, mas recomendado)
+              </summary>
+              <div className="grid grid-cols-2 gap-3 mt-3">
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">CPF/CNPJ comprador</label>
+                  <Input value={pedidoTeste.cpfCnpjComprador} onChange={(e) => setPedidoTeste((p) => ({ ...p, cpfCnpjComprador: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Telefone</label>
+                  <Input value={pedidoTeste.telefoneComprador} onChange={(e) => setPedidoTeste((p) => ({ ...p, telefoneComprador: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">CEP</label>
+                  <Input value={pedidoTeste.cep} onChange={(e) => setPedidoTeste((p) => ({ ...p, cep: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">UF</label>
+                  <Input maxLength={2} value={pedidoTeste.uf} onChange={(e) => setPedidoTeste((p) => ({ ...p, uf: e.target.value.toUpperCase() }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Logradouro</label>
+                  <Input value={pedidoTeste.logradouro} onChange={(e) => setPedidoTeste((p) => ({ ...p, logradouro: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Número</label>
+                  <Input value={pedidoTeste.numero} onChange={(e) => setPedidoTeste((p) => ({ ...p, numero: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Bairro</label>
+                  <Input value={pedidoTeste.bairro} onChange={(e) => setPedidoTeste((p) => ({ ...p, bairro: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Cidade</label>
+                  <Input value={pedidoTeste.cidade} onChange={(e) => setPedidoTeste((p) => ({ ...p, cidade: e.target.value }))} />
+                </div>
+              </div>
+            </details>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setShowPedidoTeste(false)}>Cancelar</Button>
+              <Button disabled={criarManualMutation.isPending} onClick={submitPedidoTeste}>
+                {criarManualMutation.isPending ? "Criando..." : "Criar Pedido de Teste"}
               </Button>
             </div>
           </div>

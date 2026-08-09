@@ -20,6 +20,7 @@ import {
   createLoteEtiqueta,
   createPagamentoFuncionario,
   createPedido,
+  createPedidoManual,
   createProduto,
   createRecompra,
   createRecibo,
@@ -346,6 +347,81 @@ const pedidosRouter = router({
         }
       }
       return { success: true };
+    }),
+  criarManual: protectedProcedure
+    .input(
+      z.object({
+        numeroPedido: z.string().min(1),
+        clienteNome: z.string().min(1),
+        itens: z
+          .array(
+            z.object({
+              produtoId: z.number().optional(),
+              quantidade: z.number().min(1),
+              precoUnitario: z.string(),
+            })
+          )
+          .min(1),
+        cpfCnpjComprador: z.string().optional(),
+        telefoneComprador: z.string().optional(),
+        cep: z.string().optional(),
+        logradouro: z.string().optional(),
+        numero: z.string().optional(),
+        bairro: z.string().optional(),
+        cidade: z.string().optional(),
+        uf: z.string().optional(),
+        valorFrete: z.number().optional(),
+        valorDesconto: z.number().optional(),
+        observacoes: z.string().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+
+      const itensResolved = [];
+      for (const item of input.itens) {
+        let nomeProduto = "Produto";
+        let skuAnuncio: string | undefined;
+        if (item.produtoId) {
+          const produto = await getProdutoById(item.produtoId);
+          if (produto) {
+            nomeProduto = produto.nome;
+            skuAnuncio = produto.sku ?? produto.codigoInterno;
+          }
+        }
+        itensResolved.push({
+          produtoId: item.produtoId,
+          skuAnuncio,
+          nomeProduto,
+          quantidade: item.quantidade,
+          precoUnitario: item.precoUnitario,
+        });
+      }
+
+      const pedidoId = await createPedidoManual({
+        numeroPedido: input.numeroPedido,
+        clienteNome: input.clienteNome,
+        plataforma: "outro",
+        observacoes: input.observacoes || "Pedido de teste criado manualmente — não é uma venda real.",
+        dadosExtras: {
+          manual: true,
+          nfe: {
+            cpfCnpjComprador: input.cpfCnpjComprador,
+            telefoneComprador: input.telefoneComprador,
+            cep: input.cep,
+            logradouro: input.logradouro,
+            numero: input.numero,
+            bairro: input.bairro,
+            cidade: input.cidade,
+            uf: input.uf,
+            valorFrete: input.valorFrete,
+            valorDesconto: input.valorDesconto,
+          },
+        },
+        itens: itensResolved,
+      });
+
+      return { success: true, pedidoId };
     }),
 });
 

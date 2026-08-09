@@ -389,6 +389,43 @@ export async function createPedido(data: InsertPedido) {
   await db.insert(pedidos).values(data);
 }
 
+// Cria um pedido manualmente (sem passar pela sincronização Shopee) — usado
+// para testar etiqueta/NF-e/expedição quando não há pedido real disponível
+// (ex: sandbox da Shopee fora do ar). Marca dadosExtras.manual = true para
+// diferenciar visualmente de pedidos reais na Expedição.
+export async function createPedidoManual(data: {
+  numeroPedido: string;
+  clienteNome: string;
+  plataforma: "shopee" | "tiktok" | "outro";
+  observacoes?: string;
+  dadosExtras?: Record<string, unknown>;
+  itens: { produtoId?: number; skuAnuncio?: string; nomeProduto: string; quantidade: number; precoUnitario: string }[];
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const skuPrincipal = data.itens[0]?.skuAnuncio;
+  const result = await db.insert(pedidos).values({
+    numeroPedido: data.numeroPedido,
+    clienteNome: data.clienteNome,
+    plataforma: data.plataforma,
+    observacoes: data.observacoes,
+    dadosExtras: data.dadosExtras,
+    skuPrincipal,
+  });
+  const insertId = (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+  for (const item of data.itens) {
+    await db.insert(itensPedido).values({
+      pedidoId: insertId,
+      produtoId: item.produtoId,
+      skuAnuncio: item.skuAnuncio,
+      nomeProduto: item.nomeProduto,
+      quantidade: item.quantidade,
+      precoUnitario: item.precoUnitario,
+    });
+  }
+  return insertId;
+}
+
 export async function updatePedidoStatus(id: number, status: typeof pedidos.status._.data, usuarioId: number) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
