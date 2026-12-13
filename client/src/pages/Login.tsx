@@ -35,7 +35,7 @@ export default function Login() {
   const saudacao = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
 
   return (
-    <div className="min-h-screen flex bg-[#f7f5f0] text-[#17150f]">
+    <div className="fixed inset-0 flex bg-[#f7f5f0] text-[#17150f] overflow-hidden">
       <aside className="hidden lg:flex w-[52%] relative overflow-hidden flex-col justify-between p-12 bg-gradient-to-br from-[#17150f] via-[#221d12] to-[#3a2c10] text-white">
         <div className="absolute -top-32 -right-32 w-[480px] h-[480px] rounded-full opacity-25 blur-3xl bg-[#e8a33d]" />
         <div className="absolute -bottom-40 -left-24 w-[420px] h-[420px] rounded-full opacity-15 blur-3xl bg-[#ff7a1a]" />
