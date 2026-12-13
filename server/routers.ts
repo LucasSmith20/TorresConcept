@@ -37,7 +37,7 @@ import {
   getAtestados,
   getContasPagar,
   getContasReceber,
-  getDashboardIndicadores,
+  getDashboardIndicadores, getTopProdutosSemana, getUltimasVendas,
   getEstoque,
   getEstoqueCritico,
   getEstoqueValorizado,
@@ -181,7 +181,7 @@ const dashboardRouter = router({
   indicadores: protectedProcedure.query(async () => {
     return getDashboardIndicadores();
   }),
-  estoqueCritico: protectedProcedure.query(async () => {
+  topProdutosSemana: protectedProcedure.query(async () => { return getTopProdutosSemana(); }), ultimasVendas: protectedProcedure.query(async () => { return getUltimasVendas(); }), estoqueCritico: protectedProcedure.query(async () => {
     return getEstoqueCritico();
   }),
 });
