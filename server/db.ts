@@ -1602,3 +1602,19 @@ export async function getPedidoMaisRecentePorComprador(buyerUsername: string) {
     .limit(1);
   return result[0];
 }
+
+export async function getTopProdutosSemana() {
+  const db = await getDb(); if (!db) return [];
+  const seteDiasAtras = new Date(); seteDiasAtras.setDate(seteDiasAtras.getDate() - 7); seteDiasAtras.setHours(0,0,0,0);
+  const rows = await db.select({ produtoId: itensPedido.produtoId, nome: sql`max(${itensPedido.nomeProduto})`, fotoUrl: produtos.fotoUrl, unidades: sql`coalesce(sum(${itensPedido.quantidade}), 0)`, receita: sql`coalesce(sum(${itensPedido.quantidade} * coalesce(${itensPedido.precoUnitario}, 0)), 0)`, pedidos: sql`count(distinct ${itensPedido.pedidoId})` }).from(itensPedido).innerJoin(pedidos, eq(itensPedido.pedidoId, pedidos.id)).leftJoin(produtos, eq(itensPedido.produtoId, produtos.id)).where(gte(pedidos.createdAt, seteDiasAtras)).groupBy(itensPedido.produtoId, produtos.fotoUrl).orderBy(desc(sql`coalesce(sum(${itensPedido.quantidade}), 0)`)).limit(10);
+  return rows.map((r:any) => ({ produtoId: r.produtoId ?? 0, nome: r.nome ?? "Produto", fotoUrl: r.fotoUrl ?? null, unidades: Number(r.unidades ?? 0), receita: String(r.receita ?? "0"), pedidos: Number(r.pedidos ?? 0) }));
+}
+export async function getUltimasVendas() {
+  const db = await getDb(); if (!db) return [];
+  const ultimos = await db.select({ id: pedidos.id, numeroPedido: pedidos.numeroPedido, createdAt: pedidos.createdAt }).from(pedidos).orderBy(desc(pedidos.id)).limit(10);
+  if (ultimos.length === 0) return [];
+  const ids = ultimos.map((p:any) => p.id);
+  const itens = await db.select({ pedidoId: itensPedido.pedidoId, nomeProduto: itensPedido.nomeProduto, quantidade: itensPedido.quantidade, precoUnitario: itensPedido.precoUnitario }).from(itensPedido).where(inArray(itensPedido.pedidoId, ids)).orderBy(itensPedido.pedidoId);
+  const primeiro = new Map(); for (const item of itens) { if (!primeiro.has(item.pedidoId)) primeiro.set(item.pedidoId, item); }
+  return ultimos.map((p:any) => { const item = primeiro.get(p.id); const valor = item ? Number(item.quantidade) * Number(item.precoUnitario ?? 0) : 0; return { id: p.id, numeroPedido: p.numeroPedido, produtoNome: item?.nomeProduto ?? null, valor: valor.toFixed(2), createdAt: p.createdAt }; });
+}
