@@ -13,8 +13,8 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
-import { etiquetaImpressoes, itensPedido, pedidos, users } from "../drizzle/schema";
-import { protectedProcedure } from "./_core/trpc";
+import { etiquetaImpressoes, itensPedido, pedidos, skuEtiquetas, users } from "../drizzle/schema";
+import { adminProcedure, protectedProcedure } from "./_core/trpc";
 import { anexarEtiquetaAoPedido, criarLoteEtiquetas, getDb } from "./db";
 import { storageGetBytes, storagePut } from "./storage";
 
@@ -57,6 +57,69 @@ async function mudarStatus(d: Db, ids: number[], para: string, de: string[], avi
   }
 }
 
+const MSG_TABELA_SKU = "Tabela sku_etiquetas não existe no banco. Rode o arquivo add-sku-etiquetas.sql no SQL Editor do Supabase.";
+function erroTabelaSku(e: unknown): never {
+  const msg = String((e as Error)?.message ?? e);
+  if (msg.includes("sku_etiquetas")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: MSG_TABELA_SKU });
+  throw e;
+}
+
+/** Título curto a partir do nome do anúncio da Shopee (sem IA): corta no 1º separador e limita a ~45 caracteres. */
+function tituloDoAnuncio(nome: string): string {
+  const limpo = nome.replace(/\s+/g, " ").trim();
+  const palavras = limpo.split(" ");
+  let t = "";
+  for (const p of palavras) {
+    if ((t + " " + p).trim().length > 45) break;
+    t = (t + " " + p).trim();
+  }
+  return t || limpo.slice(0, 45);
+}
+
+/**
+ * Sugestão de título + dica de uso. Usa a API do Claude se ANTHROPIC_API_KEY estiver configurada no Render;
+ * sem a chave, devolve um título tirado do anúncio e uma dica genérica para o admin completar.
+ */
+async function sugerirTexto(sku: string, nomeShopee: string): Promise<{ titulo: string; dica: string; origem: "ia" | "automatica" }> {
+  const chave = process.env.ANTHROPIC_API_KEY;
+  if (chave && nomeShopee) {
+    try {
+      const resp = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": chave, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({
+          model: process.env.SKU_IA_MODEL || "claude-haiku-5-5",
+          max_tokens: 400,
+          messages: [
+            {
+              role: "user",
+              content:
+                `Você escreve textos da etiqueta que vai dentro do pacote da loja Torres Concept (cosméticos/beleza, Shopee).\n` +
+                `Produto (título do anúncio na Shopee): "${nomeShopee}"\nSKU: ${sku}\n\n` +
+                `Responda SÓ um JSON: {"titulo": "...", "dica": "..."}\n` +
+                `- titulo: nome curto e bonito do produto para a etiqueta, até 45 caracteres, com marca e tamanho se houver (ex.: "Máscara Argan Premium Maycrene 500g"). A equipe usa esse título para saber qual produto separar.\n` +
+                `- dica: 1 dica prática de uso que ajude o cliente a ter melhor resultado, em português do Brasil, até 190 caracteres, tom acolhedor, sem prometer cura nem resultado médico.`,
+            },
+          ],
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { content?: { type: string; text?: string }[] };
+        const texto = data.content?.find((c) => c.type === "text")?.text ?? "";
+        const json = JSON.parse(texto.slice(texto.indexOf("{"), texto.lastIndexOf("}") + 1));
+        if (json.titulo && json.dica) return { titulo: String(json.titulo).slice(0, 120), dica: String(json.dica), origem: "ia" };
+      }
+    } catch {
+      /* cai no texto automático */
+    }
+  }
+  return {
+    titulo: tituloDoAnuncio(nomeShopee || sku),
+    dica: "Siga as instruções da embalagem e use com regularidade para melhores resultados. Qualquer dúvida, fale com a gente pelo chat!",
+    origem: "automatica",
+  };
+}
+
 const itemSchema = z.object({
   sku: z.string().max(100).default(""),
   quantidade: z.number().int().min(1).max(999).default(1),
@@ -64,6 +127,65 @@ const itemSchema = z.object({
 });
 
 export const etiquetasLoteProcedures = {
+  // ─────────── textos da etiqueta por SKU (sugestão → aprovação) ───────────
+  /** Todos os textos cadastrados (aprovados entram na etiqueta; pendentes aparecem para aprovação). */
+  skuEtiquetasListar: protectedProcedure.query(async () => {
+    const d = await db();
+    return d.select().from(skuEtiquetas).catch(erroTabelaSku);
+  }),
+
+  /** Registra SKUs sem texto encontrados no lote e já cria a sugestão (IA, se configurada). */
+  skuEtiquetasRegistrarPendentes: protectedProcedure
+    .input(z.object({ itens: z.array(z.object({ sku: z.string().min(1).max(100), nomeShopee: z.string().max(500).default("") })).max(50) }))
+    .mutation(async ({ input }) => {
+      const d = await db();
+      const existentes = new Set(
+        (await d.select({ sku: skuEtiquetas.sku }).from(skuEtiquetas).catch(erroTabelaSku)).map((x) => x.sku)
+      );
+      const novos: string[] = [];
+      for (const it of input.itens) {
+        if (existentes.has(it.sku)) continue;
+        const sug = await sugerirTexto(it.sku, it.nomeShopee);
+        await d
+          .insert(skuEtiquetas)
+          .values({ sku: it.sku, titulo: sug.titulo, dica: sug.dica, status: "pendente", nomeShopee: it.nomeShopee || null, origem: sug.origem })
+          .onConflictDoNothing();
+        novos.push(it.sku);
+      }
+      return { novos };
+    }),
+
+  /** Gera uma nova sugestão para um SKU (botão "Sugerir de novo"). */
+  skuEtiquetasSugerir: protectedProcedure.input(z.object({ sku: z.string().min(1).max(100) })).mutation(async ({ input }) => {
+    const d = await db();
+    const [atual] = await d.select().from(skuEtiquetas).where(eq(skuEtiquetas.sku, input.sku)).limit(1).catch(erroTabelaSku);
+    const sug = await sugerirTexto(input.sku, atual?.nomeShopee ?? "");
+    return sug;
+  }),
+
+  /** Aprovar / rejeitar / editar (só admin). */
+  skuEtiquetasSalvar: adminProcedure
+    .input(
+      z.object({
+        sku: z.string().min(1).max(100),
+        titulo: z.string().min(3).max(120),
+        dica: z.string().min(10).max(400),
+        status: z.enum(["pendente", "aprovado", "rejeitado"]),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const d = await db();
+      await d
+        .insert(skuEtiquetas)
+        .values({ ...input, origem: "manual", aprovadoPor: input.status === "aprovado" ? ctx.user.id : null })
+        .onConflictDoUpdate({
+          target: skuEtiquetas.sku,
+          set: { titulo: input.titulo, dica: input.dica, status: input.status, aprovadoPor: input.status === "aprovado" ? ctx.user.id : null, updatedAt: new Date() },
+        })
+        .catch(erroTabelaSku);
+      return { ok: true };
+    }),
+
   /** Pedidos do sistema cujo rastreio bate com o da etiqueta (exato ou prefixo, nos dois sentidos). */
   buscarParaEtiquetas: protectedProcedure
     .input(
