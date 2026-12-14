@@ -22,3 +22,5 @@ insert into public.sku_etiquetas ("sku","titulo","dica","status","nomeShopee","o
  'Encaixe o protetor no dedão do pé, posicionando o separador entre os dedos e a proteção lateral sobre o joanete; pode ser usado com meias e calçados no dia a dia.',
  'pendente', 'Corretor De Joanete Separador De Dedos Silicone Alinhador Protetor Ortopedico Par Alivio Dor', 'automatica')
 on conflict ("sku") do nothing;
+
+-- Ajuste3 publicado 2026-12-14
