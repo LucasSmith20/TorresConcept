@@ -231,7 +231,7 @@ export const etiquetaImpressoes = pgTable("etiqueta_impressoes", {
 
 export type EtiquetaImpressao = typeof etiquetaImpressoes.$inferSelect;
 
-// ─── TEXTOS DA ETIQUETA TORRES POR SKU (sugestão → aprovação do admin) ───
+export const etiquetasOrfas = pgTable("etiquetas_orfas", { id: serial("id").primaryKey(), numeroPedido: varchar("numeroPedido", { length: 100 }), numeroRastreio: varchar("numeroRastreio", { length: 100 }), clienteNome: text("clienteNome"), pdfUrl: text("pdfUrl").notNull(), pdfKey: text("pdfKey"), nomeArquivo: varchar("nomeArquivo", { length: 255 }), status: varchar("status", { length: 20 }).notNull().default("aguardando"), pedidoId: integer("pedidoId"), createdAt: timestamp("createdAt").notNull().defaultNow(), vinculadaEm: timestamp("vinculadaEm") }); export type EtiquetaOrfa = typeof etiquetasOrfas.$inferSelect; // ─── TEXTOS DA ETIQUETA TORRES POR SKU (sugestão → aprovação do admin) ───
 export const skuEtiquetas = pgTable("sku_etiquetas", {
   sku: varchar("sku", { length: 100 }).primaryKey(),
   titulo: varchar("titulo", { length: 120 }).notNull(),
