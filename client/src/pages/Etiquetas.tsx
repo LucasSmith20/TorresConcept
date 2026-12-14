@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
   AlertCircle,
@@ -120,7 +120,7 @@ export default function Etiquetas() {
   const zplRef = useRef<HTMLInputElement>(null);
 
   const { data: lotes, refetch: refetchLotes } = trpc.etiquetas.lotes.useQuery();
-  const { data: pedidosPendentes, refetch: refetchPedidosPendentes } = trpc.pedidos.list.useQuery({ status: "em_separacao" });
+  const [plataforma]=usePlataforma();const { data: pedidosPendentes, refetch: refetchPedidosPendentes } = trpc.pedidos.list.useQuery({ status: "em_separacao", plataforma });
 
   const gerarViaApiMutation = trpc.etiquetas.gerarViaShopeeApi.useMutation({
     onSuccess: (data) => {
