@@ -87,3 +87,11 @@ export async function storageGetSignedUrl(relKey: string, expiresInSeconds = 360
   const command = new GetObjectCommand({ Bucket: getBucket(), Key: key });
   return getSignedUrl(getClient(), command, { expiresIn: expiresInSeconds });
 }
+
+/** Lê os bytes de um objeto do storage (usado para juntar PDFs de etiqueta na impressão). */
+export async function storageGetBytes(relKey: string): Promise<Uint8Array> {
+  const key = normalizeKey(relKey);
+  const out = await getClient().send(new GetObjectCommand({ Bucket: getBucket(), Key: key }));
+  if (!out.Body) throw new Error(`Arquivo vazio no storage: ${key}`);
+  return await (out.Body as { transformToByteArray(): Promise<Uint8Array> }).transformToByteArray();
+}
