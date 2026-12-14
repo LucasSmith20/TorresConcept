@@ -1623,3 +1623,11 @@ export async function getUltimasVendas() {
 export async function buscarPedidoPorNumeroOuRastreio(token: string) { const db = await getDb(); if (!db) return null; const porNumero = await db.select().from(pedidos).where(eq(pedidos.numeroPedido, token)).limit(1); if (porNumero[0]) return porNumero[0]; const porRastreio = await db.select().from(pedidos).where(eq(pedidos.numeroRastreio, token)).limit(1); return porRastreio[0] ?? null; }
 export async function anexarEtiquetaAoPedido(pedidoId: number, url: string, nomeArquivo: string, loteId?: number | null) { const db = await getDb(); if (!db) throw new Error("DB indisponível"); await db.update(pedidos).set({ etiquetaUrl: url, etiquetaNomeArquivo: nomeArquivo, loteEtiquetaId: loteId ?? undefined }).where(eq(pedidos.id, pedidoId)); }
 export async function criarLoteEtiquetas(dados: { nomeArquivoExcel?: string | null; arquivos?: unknown; totalPedidos?: number; pedidosProcessados?: number; pedidosIgnorados?: number; status?: "processando" | "concluido" | "erro"; usuarioId?: number | null }) { const db = await getDb(); if (!db) throw new Error("DB indisponível"); const [row] = await db.insert(lotesEtiquetas).values({ nomeArquivoExcel: dados.nomeArquivoExcel ?? null, arquivosZpl: dados.arquivos ?? [], totalPedidos: dados.totalPedidos ?? 0, pedidosProcessados: dados.pedidosProcessados ?? 0, pedidosIgnorados: dados.pedidosIgnorados ?? 0, status: dados.status ?? "concluido", usuarioId: dados.usuarioId ?? null }).returning({ id: lotesEtiquetas.id }); return row; }
+
+
+export async function buscarPedidoPorRastreioPrefixo(prefixo: string) {
+  const db = await getDb();
+  if (!db || !prefixo) return null;
+  const rows = await db.select().from(pedidos).where(sql`${pedidos.numeroRastreio} like ${prefixo + "%"}`).limit(1);
+  return rows[0] ?? null;
+}
