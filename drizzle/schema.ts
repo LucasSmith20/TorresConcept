@@ -164,7 +164,7 @@ export type InsertMovimentacaoEstoque = typeof movimentacoesEstoque.$inferInsert
 export const pedidos = pgTable("pedidos", {
   id: serial("id").primaryKey(),
   numeroPedido: varchar("numeroPedido", { length: 100 }).notNull(),
-  numeroRastreio: varchar("numeroRastreio", { length: 100 }),
+  numeroRastreio: varchar("numeroRastreio", { length: 100 }),  etiquetaUrl: text("etiquetaUrl"),  etiquetaNomeArquivo: varchar("etiquetaNomeArquivo", { length: 255 }),
   clienteNome: varchar("clienteNome", { length: 255 }),
   clienteEndereco: text("clienteEndereco"),
   plataforma: plataformaEnum("plataforma").default("shopee").notNull(),
