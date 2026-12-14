@@ -174,7 +174,7 @@ export const etiquetasLoteProcedures = {
                 skuPrincipal: it.itens[0]?.sku || null,
                 dadosExtras: { origemImport: "etiquetas-zpl" },
               })
-              .returning({ id: pedidos.id });
+              .onConflictDoUpdate({ target: pedidos.numeroPedido, set: { numeroRastreio: it.numeroRastreio ?? null, clienteNome: it.clienteNome ?? null, skuPrincipal: it.itens[0]?.sku || null } }).returning({ id: pedidos.id });
             pedidoId = novo.id;
             if (it.itens.length) {
               await d.insert(itensPedido).values(
