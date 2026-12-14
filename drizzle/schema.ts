@@ -635,7 +635,7 @@ export type InsertConfiguracaoRespostasAvaliacao = typeof configuracaoRespostasA
 export const mensagensChat = pgTable("mensagens_chat", {
   id: serial("id").primaryKey(),
   usuarioId: integer("usuarioId").notNull(),
-  mensagem: text("mensagem").notNull(),
+  mensagem: text("mensagem"), tipo: varchar("tipo", { length: 20 }).notNull().default("texto"), audioUrl: text("audioUrl"), duracaoSegundos: integer("duracaoSegundos"), destinoUserId: integer("destinoUserId"), origem: varchar("origem", { length: 20 }).notNull().default("sistema"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
