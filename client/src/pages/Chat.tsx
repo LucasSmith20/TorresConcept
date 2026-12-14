@@ -5,112 +5,25 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { Send, MessageCircle } from "lucide-react";
-
-function formatarHora(data: string | Date) {
-  return new Date(data).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-}
-
-function formatarDia(data: string | Date) {
-  const d = new Date(data);
-  const hoje = new Date();
-  const ontem = new Date();
-  ontem.setDate(hoje.getDate() - 1);
-  if (d.toDateString() === hoje.toDateString()) return "Hoje";
-  if (d.toDateString() === ontem.toDateString()) return "Ontem";
-  return d.toLocaleDateString("pt-BR");
-}
-
-export default function Chat() {
-  const { user: me } = useAuth();
-  const [texto, setTexto] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const utils = trpc.useUtils();
-
-  const { data: mensagens } = trpc.chat.listar.useQuery(undefined, {
-    refetchInterval: 4000,
-    refetchOnWindowFocus: true,
-  });
-
-  const enviarMutation = trpc.chat.enviar.useMutation({
-    onSuccess: () => {
-      setTexto("");
-      utils.chat.listar.invalidate();
-    },
-    onError: (e) => toast.error(e.message),
-  });
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [mensagens?.length]);
-
-  const handleEnviar = () => {
-    const conteudo = texto.trim();
-    if (!conteudo) return;
-    enviarMutation.mutate({ mensagem: conteudo });
-  };
-
-  let ultimoDia = "";
-
-  return (
-    <TorresLayout title="Chat da Equipa" subtitle="Um canal só, direto entre você e a expedição">
-      <div className="flex flex-col h-[calc(100vh-140px)] max-w-3xl">
-        <div className="flex-1 overflow-y-auto card-premium p-4 space-y-1">
-          {!mensagens || mensagens.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-2">
-              <MessageCircle size={32} className="opacity-30" />
-              <p className="text-sm">Nenhuma mensagem ainda. Comece a conversa!</p>
-            </div>
-          ) : (
-            mensagens.map((m) => {
-              const dia = formatarDia(m.createdAt);
-              const mostrarDia = dia !== ultimoDia;
-              ultimoDia = dia;
-              const souEu = m.usuarioId === me?.id;
-              return (
-                <div key={m.id}>
-                  {mostrarDia && (
-                    <div className="flex justify-center my-3">
-                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
-                        {dia}
-                      </span>
-                    </div>
-                  )}
-                  <div className={cn("flex", souEu ? "justify-end" : "justify-start")}>
-                    <div className={cn("max-w-[75%] rounded-2xl px-3.5 py-2 mb-1.5", souEu ? "bg-primary text-primary-foreground" : "bg-muted text-foreground")}>
-                      {!souEu && <p className="text-[10px] font-semibold opacity-70 mb-0.5">{m.usuarioNome ?? "Colaborador"}</p>}
-                      <p className="text-sm whitespace-pre-wrap break-words">{m.mensagem}</p>
-                      <p className={cn("text-[10px] mt-1 text-right", souEu ? "text-primary-foreground/60" : "text-muted-foreground")}>
-                        {formatarHora(m.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-          <div ref={bottomRef} />
-        </div>
-
-        <div className="flex items-end gap-2 pt-3">
-          <textarea
-            value={texto}
-            onChange={(e) => setTexto(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleEnviar();
-              }
-            }}
-            rows={1}
-            placeholder="Escreva uma mensagem..."
-            className="flex-1 resize-none rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 max-h-32"
-          />
-          <Button onClick={handleEnviar} disabled={!texto.trim() || enviarMutation.isPending} size="icon" className="shrink-0 rounded-xl h-10 w-10">
-            <Send size={16} />
-          </Button>
-        </div>
-      </div>
-    </TorresLayout>
-  );
+import { Send, MessageCircle, Mic, Square, Play, Printer } from "lucide-react";
+function formatarHora(d:any){return new Date(d).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});}
+function formatarDuracao(s?:number|null){if(!s)return "";const m=Math.floor(s/60);const r=s%60;return m>0?`${m}:${String(r).padStart(2,"0")}`:`${r}s`;}
+function BolhaAudio({m,souEu}:{m:any;souEu:boolean}){const ref=useRef<HTMLAudioElement|null>(null);const [tocando,setTocando]=useState(false);return(<div className="flex items-center gap-2.5 min-w-[170px]"><button type="button" onClick={()=>{const a=ref.current;if(!a)return;tocando?a.pause():void a.play();}} className={cn("h-11 w-11 shrink-0 rounded-full flex items-center justify-center",souEu?"bg-white/20 text-white":"bg-[#e8a33d] text-[#17150f]")}>{tocando?"⏸":<Play size={18}/>}</button><div className="flex-1"><p className="text-sm font-medium">{formatarDuracao(m.duracaoSegundos)||"Áudio"}</p><p className="text-[10px] opacity-70">{m.origem==="whatsapp"?"via Smith (WhatsApp do Lucas)":"áudio do sistema"}</p></div>{m.audioUrl&&<audio ref={ref} src={m.audioUrl} preload="none" onPlay={()=>setTocando(true)} onPause={()=>setTocando(false)} onEnded={()=>setTocando(false)}/>}</div>);}
+export default function Chat(){
+ const {user:me}=useAuth();const [texto,setTexto]=useState("");const bottomRef=useRef<HTMLDivElement>(null);const utils=trpc.useUtils();
+ const {data:mensagens}=trpc.chat.listar.useQuery(undefined,{refetchInterval:4000,refetchOnWindowFocus:true});
+ const enviarMutation=trpc.chat.enviar.useMutation({onSuccess:()=>{setTexto("");utils.chat.listar.invalidate();},onError:(e:any)=>toast.error(e.message)});
+ const enviarAudioMutation=trpc.chat.enviarAudio.useMutation({onSuccess:()=>utils.chat.listar.invalidate(),onError:(e:any)=>toast.error(e.message)});
+ const mediaRef=useRef<MediaRecorder|null>(null);const chunksRef=useRef<Blob[]>([]);const inicioRef=useRef(0);const [gravando,setGravando]=useState(false);const [segundos,setSegundos]=useState(0);
+ useEffect(()=>{if(!gravando)return;const t=setInterval(()=>setSegundos(Math.floor((Date.now()-inicioRef.current)/1000)),250);return()=>clearInterval(t);},[gravando]);
+ const iniciarGravacao=async()=>{try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const rec=new MediaRecorder(stream);chunksRef.current=[];rec.ondataavailable=e=>{if(e.data.size>0)chunksRef.current.push(e.data);};rec.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());const duracao=Math.max(1,Math.round((Date.now()-inicioRef.current)/1000));const blob=new Blob(chunksRef.current,{type:rec.mimeType||"audio/webm"});const bytes=new Uint8Array(await blob.arrayBuffer());let bin="";bytes.forEach(b=>bin+=String.fromCharCode(b));enviarAudioMutation.mutate({audioBase64:btoa(bin),duracaoSegundos:duracao});};mediaRef.current=rec;inicioRef.current=Date.now();setSegundos(0);rec.start();setGravando(true);}catch{toast.error("Não consegui abrir o microfone. Libere o acesso e tenta de novo.");}};
+ const pararGravacao=()=>{mediaRef.current?.stop();mediaRef.current=null;setGravando(false);};
+ useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:"smooth"});},[mensagens?.length]);
+ const handleEnviar=()=>{const c=texto.trim();if(c)enviarMutation.mutate({mensagem:c});};
+ return(<TorresLayout title="Chat da Equipa" subtitle="Um canal só, direto entre você e a expedição — agora com áudio"><div className="flex flex-col h-[calc(100vh-140px)] max-w-3xl">
+ <div className="flex-1 overflow-y-auto rounded-3xl bg-white border border-[#e9e2cf] p-4 space-y-1">
+ {!mensagens?.length?(<div className="h-full flex flex-col items-center justify-center text-[#a39a86] gap-2"><MessageCircle size={32} className="opacity-30"/><p className="text-sm">Nenhuma mensagem ainda. Comece a conversa!</p></div>):mensagens.map((m:any)=>{const souEu=m.usuarioId===me?.id;const ehAudio=m.tipo==="audio"&&!!m.audioUrl;const ehComando=m.tipo==="comando";return(<div key={m.id} className={cn("flex",souEu?"justify-end":"justify-start")}><div className={cn("max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 mb-1.5",ehComando?"border border-dashed border-amber-500/60 bg-amber-50":souEu?"bg-gradient-to-r from-[#f6bd5c] to-[#e8a33d] text-[#17150f]":"bg-[#faf3e0] text-[#17150f]")}>{!souEu&&<p className="text-[10px] font-semibold opacity-70 mb-0.5">{m.usuarioNome??"Colaborador"}{m.origem==="whatsapp"?" · via Lucas/Smith":""}</p>}{ehComando&&<p className="text-[10px] font-semibold uppercase mb-1 flex items-center gap-1"><Printer size={11}/> Comando na fila</p>}{ehAudio?<BolhaAudio m={m} souEu={souEu}/>:<p className="text-sm whitespace-pre-wrap break-words">{m.mensagem}</p>}<p className="text-[10px] mt-1 text-right opacity-60">{formatarHora(m.createdAt)}</p></div></div>);})}
+ <div ref={bottomRef}/></div>
+ {gravando?(<div className="flex items-center gap-2 pt-3"><div className="flex-1 rounded-xl border border-red-400/50 bg-red-50 px-3.5 py-3 text-sm flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse"/>Gravando… {formatarDuracao(segundos)}</div><Button onClick={pararGravacao} size="icon" className="shrink-0 rounded-xl h-12 w-12 bg-red-600 hover:bg-red-700" aria-label="Parar e enviar áudio"><Square size={18}/></Button></div>):(<div className="flex items-end gap-2 pt-3"><textarea value={texto} onChange={e=>setTexto(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();handleEnviar();}}} rows={1} placeholder="Escreva ou toque no microfone…" className="flex-1 resize-none rounded-xl border border-[#e9e2cf] bg-white px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#e8a33d]/40 max-h-32"/>{texto.trim()?<Button onClick={handleEnviar} disabled={enviarMutation.isPending} size="icon" className="shrink-0 rounded-xl h-12 w-12" aria-label="Enviar mensagem"><Send size={18}/></Button>:<Button onClick={iniciarGravacao} disabled={enviarAudioMutation.isPending} size="icon" className="shrink-0 rounded-xl h-12 w-12 bg-gradient-to-r from-[#f6bd5c] to-[#e8a33d] text-[#17150f]" aria-label="Gravar áudio"><Mic size={18}/></Button>}</div>)}
+ </div></TorresLayout>);
 }
