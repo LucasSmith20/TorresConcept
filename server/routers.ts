@@ -57,6 +57,8 @@ import {
   getProdutoById,
   getProdutoByCodigoInterno,
   getProdutos,
+  getComponentesKit,
+  getCatalogoAnuncios,
   getProdutosAbaixoMinimo,
   getReciboById,
   getRecibos,
@@ -178,10 +180,10 @@ const authRouter = router({
 
 // ─── DASHBOARD ROUTER ─────────────────────────────────────────────────────────
 const dashboardRouter = router({
-  indicadores: protectedProcedure.query(async () => {
-    return getDashboardIndicadores();
+  indicadores: protectedProcedure.input(z.object({ plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional()).query(async ({ input }) => {
+    return getDashboardIndicadores(input?.plataforma);
   }),
-  topProdutosSemana: protectedProcedure.query(async () => { return getTopProdutosSemana(); }), ultimasVendas: protectedProcedure.query(async () => { return getUltimasVendas(); }), estoqueCritico: protectedProcedure.query(async () => {
+  topProdutosSemana: protectedProcedure.input(z.object({ plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional()).query(async ({ input }) => { return getTopProdutosSemana(input?.plataforma); }), ultimasVendas: protectedProcedure.input(z.object({ plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional()).query(async ({ input }) => { return getUltimasVendas(input?.plataforma); }), estoqueCritico: protectedProcedure.query(async () => {
     return getEstoqueCritico();
   }),
 });
@@ -193,6 +195,10 @@ const produtosRouter = router({
     .query(async ({ input }) => {
       return getProdutos(input?.includeInactive);
     }),
+  // Catálogo agrupado por anúncio da Shopee (variações dentro do anúncio)
+  anuncios: protectedProcedure.query(async () => {
+    return getCatalogoAnuncios();
+  }),
   byId: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
     return getProdutoById(input.id);
   }),
@@ -318,9 +324,9 @@ const estoqueRouter = router({
 // ─── PEDIDOS ROUTER ───────────────────────────────────────────────────────────
 const pedidosRouter = router({ ...etiquetasLoteProcedures, anexarEtiquetaLote: protectedProcedure.input(z.object({ arquivos: z.array(z.object({ nomeArquivo: z.string().min(1), base64: z.string().min(1), mime: z.string().default("application/pdf") })).min(1).max(100), pedidoIdsSelecionados: z.array(z.number()).optional() })).mutation(async ({ input, ctx }) => { const pendentes: { pedidoId: number; numeroPedido: string; url: string; nomeArquivo: string }[] = []; const naoVinculados: string[] = []; for (let i = 0; i < input.arquivos.length; i++) { const arq = input.arquivos[i]; const buffer = Buffer.from(arq.base64, "base64"); if (buffer.length > 15 * 1024 * 1024) { naoVinculados.push(arq.nomeArquivo); continue; } const nomeSeguro = arq.nomeArquivo.replace(/[^a-zA-Z0-9._-]/g, "_"); const { url } = await storagePut(`etiquetas/${Date.now()}-${i}-${nomeSeguro}`, buffer, arq.mime || "application/pdf"); const tokens = arq.nomeArquivo.match(/\d{4,}/g) ?? []; let pedido: any = null; for (const token of tokens) { pedido = await buscarPedidoPorNumeroOuRastreio(token); if (pedido) break; } if (!pedido && input.pedidoIdsSelecionados && input.pedidoIdsSelecionados.length === input.arquivos.length) { pedido = await getPedidoById(input.pedidoIdsSelecionados[i]); } if (pedido) { pendentes.push({ pedidoId: pedido.id, numeroPedido: pedido.numeroPedido, url, nomeArquivo: arq.nomeArquivo }); } else { naoVinculados.push(arq.nomeArquivo); } } const lote = await criarLoteEtiquetas({ nomeArquivoExcel: input.arquivos[0]?.nomeArquivo ?? null, arquivos: pendentes, totalPedidos: input.arquivos.length, pedidosProcessados: pendentes.length, pedidosIgnorados: naoVinculados.length, status: "concluido", usuarioId: ctx.user.id }); for (const p of pendentes) { await anexarEtiquetaAoPedido(p.pedidoId, p.url, p.nomeArquivo, lote.id); } return { loteId: lote.id, vinculados: pendentes, naoVinculados, total: input.arquivos.length }; }), 
   list: protectedProcedure
-    .input(z.object({ status: z.string().optional(), search: z.string().optional() }).optional())
+    .input(z.object({ status: z.string().optional(), search: z.string().optional(), plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional())
     .query(async ({ input }) => {
-      return getPedidos(input?.status, input?.search);
+      return getPedidos(input?.status, input?.search, input?.plataforma);
     }),
   byId: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
     const pedido = await getPedidoById(input.id);
@@ -342,7 +348,15 @@ const pedidosRouter = router({ ...etiquetasLoteProcedures, anexarEtiquetaLote: p
         const pedido = await getPedidoById(input.id);
         for (const item of itens) {
           if (item.produtoId) {
-            await ajustarEstoque(item.produtoId, item.quantidade, "saida", ctx.user.id, "Pedido embalado", pedido?.numeroPedido);
+            // Kit: baixa os componentes (ex.: Kit 2x Tônico = 2 × Tônico); produto simples: baixa ele mesmo
+            const componentes = await getComponentesKit(item.produtoId);
+            if (componentes.length > 0) {
+              for (const c of componentes) {
+                await ajustarEstoque(c.componenteProdutoId, item.quantidade * c.quantidade, "saida", ctx.user.id, `Pedido embalado (kit ${item.skuAnuncio ?? item.produtoId})`, pedido?.numeroPedido);
+              }
+            } else {
+              await ajustarEstoque(item.produtoId, item.quantidade, "saida", ctx.user.id, "Pedido embalado", pedido?.numeroPedido);
+            }
           }
         }
       }
@@ -1819,22 +1833,22 @@ const atendimentoRouter = router({
 // ─── ANÁLISE & INSIGHTS ─────────────────────────────────────────────────────────
 const analiseRouter = router({
   vendasDiarias: protectedProcedure
-    .input(z.object({ dias: z.number().optional() }).optional())
+    .input(z.object({ dias: z.number().optional(), plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional())
     .query(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      return getFaturamentoDiario(input?.dias ?? 30);
+      return getFaturamentoDiario(input?.dias ?? 30, input?.plataforma);
     }),
   faturamentoPorMes: protectedProcedure
-    .input(z.object({ meses: z.number().optional() }).optional())
+    .input(z.object({ meses: z.number().optional(), plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional())
     .query(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      return getFaturamentoPorMes(input?.meses ?? 6);
+      return getFaturamentoPorMes(input?.meses ?? 6, input?.plataforma);
     }),
   produtosEmAlta: protectedProcedure
-    .input(z.object({ diasPeriodo: z.number().optional(), limit: z.number().optional() }).optional())
+    .input(z.object({ diasPeriodo: z.number().optional(), limit: z.number().optional(), plataforma: z.enum(["todas", "shopee", "mercado_livre", "tiktok", "outro"]).optional() }).optional())
     .query(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      return getProdutosComTendencia(input?.diasPeriodo ?? 14, input?.limit ?? 8);
+      return getProdutosComTendencia(input?.diasPeriodo ?? 14, input?.limit ?? 8, input?.plataforma);
     }),
   despesasPorCategoria: protectedProcedure
     .input(z.object({ dias: z.number().optional() }).optional())

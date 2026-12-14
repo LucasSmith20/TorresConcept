@@ -34,6 +34,10 @@ import {
   mensagensChat,
   conversasShopee,
   mensagensShopeeChat,
+  anunciosShopee,
+  anuncioVariacoes,
+  type InsertAnuncioShopee,
+  type InsertAnuncioVariacao,
   type InsertApiKey,
   type InsertShopeeLoja,
   type InsertAtestado,
@@ -253,10 +257,16 @@ export async function getProdutoByCodigoInterno(codigo: string) {
 export async function createProduto(data: InsertProduto) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  const result = await db.insert(produtos).values(data);
-  const insertId = (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
-  // Create estoque entry
-  await db.insert(estoque).values({ produtoId: insertId, quantidadeDisponivel: 0, quantidadeMinima: 0 });
+  // Postgres: o id vem por RETURNING (o antigo `insertId` era do MySQL e
+  // sempre voltava 0, ligando o estoque ao produto 0).
+  const [criado] = await db.insert(produtos).values(data).returning({ id: produtos.id });
+  const insertId = criado?.id ?? 0;
+  if (!insertId) throw new Error("Falha ao criar produto (id não retornado)");
+  // Create estoque entry (produtoId é UNIQUE em estoque — ignora se já existir)
+  await db
+    .insert(estoque)
+    .values({ produtoId: insertId, quantidadeDisponivel: 0, quantidadeMinima: 0 })
+    .onConflictDoNothing({ target: estoque.produtoId });
   return insertId;
 }
 
@@ -264,6 +274,145 @@ export async function updateProduto(id: number, data: Partial<InsertProduto>) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
   await db.update(produtos).set({ ...data, updatedAt: new Date() }).where(eq(produtos.id, id));
+}
+
+// ─── CATÁLOGO SHOPEE (anúncios + variações) ───────────────────────────────────
+export async function getProdutoBySku(sku: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(produtos).where(eq(produtos.sku, sku)).limit(1);
+  return result[0];
+}
+
+/**
+ * Catálogo agrupado como na Shopee: cada anúncio com suas variações dentro,
+ * e cada variação com o produto físico ligado (custo, estoque local, kit).
+ */
+export async function getCatalogoAnuncios() {
+  const db = await getDb();
+  if (!db) return [];
+  const anuncios = await db.select().from(anunciosShopee).orderBy(desc(anunciosShopee.vendidos));
+  const variacoes = await db
+    .select({
+      variacao: anuncioVariacoes,
+      produto: {
+        id: produtos.id,
+        nome: produtos.nome,
+        codigoInterno: produtos.codigoInterno,
+        custoProduto: produtos.custoProduto,
+        custoInsumos: produtos.custoInsumos,
+        custoOutros: produtos.custoOutros,
+        isKit: produtos.isKit,
+        localizacaoEstoque: produtos.localizacaoEstoque,
+      },
+      estoqueLocal: estoque.quantidadeDisponivel,
+    })
+    .from(anuncioVariacoes)
+    .leftJoin(produtos, eq(anuncioVariacoes.produtoId, produtos.id))
+    .leftJoin(estoque, eq(estoque.produtoId, produtos.id))
+    .orderBy(asc(anuncioVariacoes.anuncioId), asc(anuncioVariacoes.tierIndex));
+  const porAnuncio = new Map<number, typeof variacoes>();
+  for (const v of variacoes) {
+    const lista = porAnuncio.get(v.variacao.anuncioId) ?? [];
+    lista.push(v);
+    porAnuncio.set(v.variacao.anuncioId, lista);
+  }
+  return anuncios.map((a) => {
+    const { dadosBrutos, ...anuncio } = a;
+    return { ...anuncio, variacoes: porAnuncio.get(a.id) ?? [] };
+  });
+}
+
+/** Componentes de um kit (vazio se o produto não é kit). */
+export async function getComponentesKit(kitProdutoId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ componenteProdutoId: kitComponentes.componenteProdutoId, quantidade: kitComponentes.quantidade })
+    .from(kitComponentes)
+    .where(eq(kitComponentes.kitProdutoId, kitProdutoId));
+}
+
+export async function getAnuncioShopeeByItemId(itemId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(anunciosShopee).where(eq(anunciosShopee.itemId, itemId)).limit(1);
+  return result[0];
+}
+
+/** Insere ou atualiza um anúncio pelo itemId. Retorna o id local. */
+export async function upsertAnuncioShopee(data: InsertAnuncioShopee): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const { itemId, ...resto } = data;
+  const [row] = await db
+    .insert(anunciosShopee)
+    .values(data)
+    .onConflictDoUpdate({
+      target: anunciosShopee.itemId,
+      set: { ...resto, sincronizadoEm: new Date(), updatedAt: new Date() },
+    })
+    .returning({ id: anunciosShopee.id });
+  return row.id;
+}
+
+/** Insere ou atualiza uma variação pelo par (itemId, modelId). */
+export async function upsertAnuncioVariacao(data: InsertAnuncioVariacao) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const { itemId, modelId, produtoId, ...resto } = data;
+  await db
+    .insert(anuncioVariacoes)
+    .values(data)
+    .onConflictDoUpdate({
+      target: [anuncioVariacoes.itemId, anuncioVariacoes.modelId],
+      // produtoId não é sobrescrito: o vínculo é feito por vincularVariacoesAProdutos()
+      set: { ...resto, ativo: true, sincronizadoEm: new Date(), updatedAt: new Date() },
+    });
+}
+
+/**
+ * Garante 1 produto físico por SKU de variação e liga
+ * anuncio_variacoes.produtoId e itens_pedido.produtoId (match exato por SKU).
+ * Não mexe em custo/estoque de produtos que já existem.
+ * Mesma lógica de add-catalogo-vinculo-produtos.sql.
+ */
+export async function vincularVariacoesAProdutos() {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const criados = await db.execute(sql`
+    INSERT INTO produtos ("codigoInterno","sku","nome","fotoUrl","precoVenda","isKit","ativo")
+    SELECT v.sku, v.sku,
+           left(CASE WHEN v.nome IS NOT NULL THEN a.nome || ' — ' || v.nome ELSE a.nome END, 255),
+           COALESCE(v."imagemUrl", a."capaUrl"),
+           COALESCE(v."precoPromocional", v."precoOriginal", 0),
+           (v.sku ILIKE 'KIT%' OR a.nome ILIKE 'Kit %'),
+           true
+    FROM anuncio_variacoes v
+    JOIN anuncios_shopee a ON a.id = v."anuncioId"
+    WHERE v.sku IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM produtos p WHERE p.sku = v.sku)
+    ON CONFLICT ("codigoInterno") DO NOTHING
+    RETURNING id`);
+  await db.execute(sql`
+    INSERT INTO estoque ("produtoId","quantidadeDisponivel","quantidadeMinima")
+    SELECT p.id, 0, 0 FROM produtos p
+    WHERE NOT EXISTS (SELECT 1 FROM estoque e WHERE e."produtoId" = p.id)
+    ON CONFLICT ("produtoId") DO NOTHING`);
+  await db.execute(sql`
+    UPDATE produtos p SET
+      "fotoUrl" = COALESCE(p."fotoUrl", v."imagemUrl"),
+      "precoVenda" = CASE WHEN COALESCE(p."precoVenda",0) = 0
+                          THEN COALESCE(v."precoPromocional", v."precoOriginal", 0)
+                          ELSE p."precoVenda" END
+    FROM anuncio_variacoes v WHERE v.sku = p.sku`);
+  await db.execute(sql`
+    UPDATE anuncio_variacoes v SET "produtoId" = p.id
+    FROM produtos p WHERE p.sku = v.sku AND v."produtoId" IS DISTINCT FROM p.id`);
+  await db.execute(sql`
+    UPDATE itens_pedido i SET "produtoId" = p.id
+    FROM produtos p WHERE p.sku = i."skuAnuncio" AND i."produtoId" IS NULL`);
+  return { produtosCriados: (criados as unknown as unknown[]).length };
 }
 
 // ─── ESTOQUE ──────────────────────────────────────────────────────────────────
@@ -345,12 +494,22 @@ export async function getMovimentacoes(produtoId?: number, limit = 50) {
   return query;
 }
 
+// ─── FILTRO GLOBAL DE LOJA (multi-plataforma) ─────────────────────────────────
+// "todas" (ou vazio) = sem filtro. Os demais valores seguem o enum plataforma.
+export type FiltroPlataforma = "todas" | "shopee" | "mercado_livre" | "tiktok" | "outro";
+export function condPlataformaPedido(plataforma?: string | null) {
+  if (!plataforma || plataforma === "todas") return undefined;
+  return eq(pedidos.plataforma, plataforma as typeof pedidos.plataforma._.data);
+}
+
 // ─── PEDIDOS ──────────────────────────────────────────────────────────────────
-export async function getPedidos(status?: string, search?: string) {
+export async function getPedidos(status?: string, search?: string, plataforma?: string) {
   const db = await getDb();
   if (!db) return [];
   const conditions = [];
   if (status) conditions.push(eq(pedidos.status, status as typeof pedidos.status._.data));
+  const condPf = condPlataformaPedido(plataforma);
+  if (condPf) conditions.push(condPf);
   if (conditions.length > 0) {
     return db.select().from(pedidos).where(and(...conditions)).orderBy(desc(pedidos.createdAt));
   }
@@ -604,18 +763,19 @@ export async function getAtestados(usuarioId?: number) {
 }
 
 // ─── DASHBOARD ────────────────────────────────────────────────────────────────
-export async function getDashboardIndicadores() {
+export async function getDashboardIndicadores(plataforma?: string) {
   const db = await getDb();
   if (!db) return null;
+  const pf = condPlataformaPedido(plataforma);
 
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
 
   const [pedidosHoje, pedidosPendentes, pedidosEmbalados, pedidosSemEtiqueta, estoqueCritico] = await Promise.all([
-    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(gte(pedidos.createdAt, hoje)),
-    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(eq(pedidos.status, "em_separacao")),
-    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(eq(pedidos.status, "embalado")),
-    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(eq(pedidos.status, "em_separacao"), sql`${pedidos.loteEtiquetaId} IS NULL`)),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(gte(pedidos.createdAt, hoje), pf)),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(eq(pedidos.status, "em_separacao"), pf)),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(eq(pedidos.status, "embalado"), pf)),
+    db.select({ count: sql<number>`count(*)` }).from(pedidos).where(and(eq(pedidos.status, "em_separacao"), sql`${pedidos.loteEtiquetaId} IS NULL`, pf)),
     db.select({ count: sql<number>`count(*)` }).from(estoque).innerJoin(produtos, eq(estoque.produtoId, produtos.id)).where(and(eq(produtos.ativo, true), lte(estoque.quantidadeDisponivel, estoque.quantidadeMinima))),
   ]);
 
@@ -1464,7 +1624,7 @@ export async function updateConversaShopeeStatus(conversationId: string, statusA
 
 // ─── ANÁLISE: VENDAS ────────────────────────────────────────────────────────
 
-export async function getFaturamentoDiario(dias = 30) {
+export async function getFaturamentoDiario(dias = 30, plataforma?: string) {
   const db = await getDb();
   if (!db) return [];
   const desde = new Date();
@@ -1479,14 +1639,14 @@ export async function getFaturamentoDiario(dias = 30) {
     })
     .from(pedidos)
     .innerJoin(itensPedido, eq(itensPedido.pedidoId, pedidos.id))
-    .where(gte(pedidos.createdAt, desde))
+    .where(and(gte(pedidos.createdAt, desde), condPlataformaPedido(plataforma)))
     .groupBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM-DD')`)
     .orderBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM-DD')`);
 
   return rows.map((r) => ({ dia: r.dia, faturamento: Number(r.faturamento), pedidos: Number(r.pedidos) }));
 }
 
-export async function getFaturamentoPorMes(meses = 6) {
+export async function getFaturamentoPorMes(meses = 6, plataforma?: string) {
   const db = await getDb();
   if (!db) return [];
   const desde = new Date();
@@ -1502,7 +1662,7 @@ export async function getFaturamentoPorMes(meses = 6) {
     })
     .from(pedidos)
     .innerJoin(itensPedido, eq(itensPedido.pedidoId, pedidos.id))
-    .where(gte(pedidos.createdAt, desde))
+    .where(and(gte(pedidos.createdAt, desde), condPlataformaPedido(plataforma)))
     .groupBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM')`)
     .orderBy(sql`to_char(${pedidos.createdAt}, 'YYYY-MM')`);
 
@@ -1510,7 +1670,7 @@ export async function getFaturamentoPorMes(meses = 6) {
 }
 
 /** Top produtos por quantidade vendida no período, com variação % contra o período anterior de mesmo tamanho. */
-export async function getProdutosComTendencia(diasPeriodo = 14, limit = 8) {
+export async function getProdutosComTendencia(diasPeriodo = 14, limit = 8, plataforma?: string) {
   const db = await getDb();
   if (!db) return [];
 
@@ -1529,7 +1689,7 @@ export async function getProdutosComTendencia(diasPeriodo = 14, limit = 8) {
       })
       .from(itensPedido)
       .innerJoin(pedidos, eq(itensPedido.pedidoId, pedidos.id))
-      .where(and(gte(pedidos.createdAt, inicio), lt(pedidos.createdAt, fim)))
+      .where(and(gte(pedidos.createdAt, inicio), lt(pedidos.createdAt, fim), condPlataformaPedido(plataforma)))
       .groupBy(sql`COALESCE(${itensPedido.nomeProduto}, ${itensPedido.skuAnuncio}, 'Produto')`);
   }
 
@@ -1602,15 +1762,15 @@ export async function getPedidoMaisRecentePorComprador(buyerUsername: string) {
   return result[0];
 }
 
-export async function getTopProdutosSemana() {
+export async function getTopProdutosSemana(plataforma?: string) {
   const db = await getDb(); if (!db) return [];
   const seteDiasAtras = new Date(); seteDiasAtras.setDate(seteDiasAtras.getDate() - 7); seteDiasAtras.setHours(0,0,0,0);
-  const rows = await db.select({ produtoId: sql`max(${itensPedido.produtoId})`, nome: sql`max(${itensPedido.nomeProduto})`, fotoUrl: sql`max(${produtos.fotoUrl})`, unidades: sql`coalesce(sum(${itensPedido.quantidade}), 0)`, receita: sql`coalesce(sum(${itensPedido.quantidade} * coalesce(${itensPedido.precoUnitario}, 0)), 0)`, pedidos: sql`count(distinct ${itensPedido.pedidoId})` }).from(itensPedido).innerJoin(pedidos, eq(itensPedido.pedidoId, pedidos.id)).leftJoin(produtos, sql`${itensPedido.produtoId} = ${produtos.id} OR ${produtos.sku} = ${itensPedido.skuAnuncio}`).where(and(gte(pedidos.createdAt, seteDiasAtras), sql`${pedidos.status} not in ('cancelado','nao_pago')`)).groupBy(itensPedido.nomeProduto).orderBy(desc(sql`coalesce(sum(${itensPedido.quantidade}), 0)`)).limit(10);
+  const rows = await db.select({ produtoId: sql`max(${itensPedido.produtoId})`, nome: sql`max(${itensPedido.nomeProduto})`, fotoUrl: sql`max(${produtos.fotoUrl})`, unidades: sql`coalesce(sum(${itensPedido.quantidade}), 0)`, receita: sql`coalesce(sum(${itensPedido.quantidade} * coalesce(${itensPedido.precoUnitario}, 0)), 0)`, pedidos: sql`count(distinct ${itensPedido.pedidoId})` }).from(itensPedido).innerJoin(pedidos, eq(itensPedido.pedidoId, pedidos.id)).leftJoin(produtos, sql`${itensPedido.produtoId} = ${produtos.id} OR ${produtos.sku} = ${itensPedido.skuAnuncio}`).where(and(gte(pedidos.createdAt, seteDiasAtras), sql`${pedidos.status} not in ('cancelado','nao_pago')`, condPlataformaPedido(plataforma))).groupBy(itensPedido.nomeProduto).orderBy(desc(sql`coalesce(sum(${itensPedido.quantidade}), 0)`)).limit(10);
   return rows.map((r:any) => ({ produtoId: r.produtoId ?? 0, nome: r.nome ?? "Produto", fotoUrl: r.fotoUrl ?? null, unidades: Number(r.unidades ?? 0), receita: String(r.receita ?? "0"), pedidos: Number(r.pedidos ?? 0) }));
 }
-export async function getUltimasVendas() {
+export async function getUltimasVendas(plataforma?: string) {
   const db = await getDb(); if (!db) return [];
-  const ultimos = await db.select({ id: pedidos.id, numeroPedido: pedidos.numeroPedido, createdAt: pedidos.createdAt }).from(pedidos).orderBy(desc(pedidos.id)).limit(10);
+  const ultimos = await db.select({ id: pedidos.id, numeroPedido: pedidos.numeroPedido, createdAt: pedidos.createdAt }).from(pedidos).where(condPlataformaPedido(plataforma)).orderBy(desc(pedidos.id)).limit(10);
   if (ultimos.length === 0) return [];
   const ids = ultimos.map((p:any) => p.id);
   const itens = await db.select({ pedidoId: itensPedido.pedidoId, nomeProduto: itensPedido.nomeProduto, quantidade: itensPedido.quantidade, precoUnitario: itensPedido.precoUnitario }).from(itensPedido).where(inArray(itensPedido.pedidoId, ids)).orderBy(itensPedido.pedidoId);
