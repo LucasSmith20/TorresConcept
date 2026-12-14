@@ -18,7 +18,7 @@ export default function SmithFloating() {
           </Link>
         </div>
       )}
-      <button type="button" onClick={() => setAberto(!aberto)} aria-label={aberto ? "Fechar Smith" : "Abrir Smith"} className="h-14 w-14 rounded-full bg-gradient-to-br from-[#f6bd5c] to-[#dd7f1d] text-[#17150f] font-black text-xl shadow-[0_12px_28px_rgba(232,163,61,.45)] ring-1 ring-white/40 hover:scale-105 active:scale-95 transition-all flex items-center justify-center">
+      <button type="button" onClick={() => setAberto(!aberto)} aria-label={aberto ? "Fechar Smith" : "Abrir Smith"} className="h-14 w-14 rounded-full shadow-xl shadow-[#e8a93d]/40 ring-2 ring-white/70 hover:scale-105 active:scale-95 transition-transform bg-gradient-to-br from-[#f6bd5c] to-[#dd7f1d] text-[#17150f] font-black text-xl shadow-[0_12px_28px_rgba(232,163,61,.45)] ring-1 ring-white/40 hover:scale-105 active:scale-95 transition-all flex items-center justify-center">
         {aberto ? <X size={20} /> : "S"}
       </button>
       <style>{`@keyframes fadeInUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}`}</style>
