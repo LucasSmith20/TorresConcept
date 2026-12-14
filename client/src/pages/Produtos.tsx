@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";import { BadgePlataforma } from "@/components/BadgePlataforma";
 import {
   Box,
   ChevronRight,
@@ -59,8 +59,8 @@ export default function Produtos() {
   const [anuncioAberto, setAnuncioAberto] = useState<any | null>(null);
 
   const utils = trpc.useUtils();
-  const { data: produtos } = trpc.produtos.list.useQuery({});
-  const { data: anuncios, isLoading: anunciosLoading } = trpc.produtos.anuncios.useQuery();
+  const [plataforma] = usePlataforma();const { data: produtos } = trpc.produtos.list.useQuery({});
+  const { data: anuncios, isLoading: anunciosLoading } = trpc.produtos.anuncios.useQuery();const idsProdutosLoja = new Set<number>((plataforma === "todas" ? (anuncios || []) : (anuncios || []).filter((a: any) => a.plataforma === plataforma)).flatMap((a: any) => (a.variacoes || []).map((v: any) => v.produtoId).filter(Boolean)));
 
   const createMutation = trpc.produtos.create.useMutation({
     onSuccess: () => {
@@ -104,7 +104,7 @@ export default function Produtos() {
     },
   });
 
-  const filtered = (produtos ?? []).filter((p) => {
+  const filtered = (produtos ?? []).filter((p) => {if (plataforma !== "todas" && !idsProdutosLoja.has(p.id)) return false;
     if (!search) return true;
     const s = search.toLowerCase();
     return (
@@ -114,7 +114,7 @@ export default function Produtos() {
     );
   });
 
-  const anunciosFiltrados = (anuncios ?? []).filter((a: any) => {
+  const anunciosFiltrados = (anuncios ?? []).filter((a: any) => {if (plataforma !== "todas" && a.plataforma !== plataforma) return false;
     if (!search) return true;
     const t = search.toLowerCase();
     return (
@@ -447,7 +447,7 @@ export default function Produtos() {
                         )}
                       </div>
                       <div className="space-y-1.5 flex-1">
-                        <p className="font-semibold text-sm text-foreground leading-tight line-clamp-2">{a.nome}</p>
+                        <p className="font-semibold text-sm text-foreground leading-tight line-clamp-2">{a.nome}</p><div className="mt-1"><BadgePlataforma plataforma={a.plataforma}/></div>
                         {a.skuPai && <p className="text-[10px] font-mono text-muted-foreground">{a.skuPai}</p>}
                         <div className="flex items-baseline gap-2">
                           <span className="text-sm font-bold text-primary">{faixa}</span>
