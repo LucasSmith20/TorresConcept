@@ -1,0 +1,264 @@
+/**
+ * Etiquetas em lote (Shopee + Torres) — parte do servidor.
+ *
+ * O navegador já faz o trabalho pesado (decodifica o ZPL, gera a etiqueta Torres
+ * e monta 1 PDF por pedido). Aqui o servidor:
+ *   - salvarEtiquetasLote: cria/atualiza o pedido, guarda o PDF e vincula ao pedido
+ *   - buscarParaEtiquetas: acha pedidos do sistema pelo rastreio (quando não vêm na planilha)
+ *   - etiquetasStatus:     quais pedidos já tiveram a etiqueta impressa
+ *   - imprimirEtiquetas:   junta os PDFs num só e TRAVA a impressão (1 vez por pedido;
+ *                          reimpressão só para admin, com motivo)
+ */
+import { TRPCError } from "@trpc/server";
+import { and, eq, inArray, like, or, sql } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
+import { z } from "zod";
+import { etiquetaImpressoes, itensPedido, pedidos, users } from "../drizzle/schema";
+import { protectedProcedure } from "./_core/trpc";
+import { anexarEtiquetaAoPedido, criarLoteEtiquetas, getDb } from "./db";
+import { storageGetBytes, storagePut } from "./storage";
+
+const MSG_TABELA =
+  "Tabela etiqueta_impressoes não existe no banco. Rode o arquivo add-etiqueta-impressoes.sql no SQL Editor do Supabase.";
+
+async function db() {
+  const d = await getDb();
+  if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco de dados indisponível" });
+  return d;
+}
+
+function erroTabela(e: unknown): never {
+  const msg = String((e as Error)?.message ?? e);
+  if (msg.includes("etiqueta_impressoes")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: MSG_TABELA });
+  throw e;
+}
+
+const itemSchema = z.object({
+  sku: z.string().max(100).default(""),
+  quantidade: z.number().int().min(1).max(999).default(1),
+  nome: z.string().max(255).optional(),
+});
+
+export const etiquetasLoteProcedures = {
+  /** Pedidos do sistema cujo rastreio bate com o da etiqueta (exato ou prefixo, nos dois sentidos). */
+  buscarParaEtiquetas: protectedProcedure
+    .input(z.object({ rastreios: z.array(z.string().min(5).max(60)).min(1).max(200) }))
+    .mutation(async ({ input }) => {
+      const d = await db();
+      const conds = input.rastreios.flatMap((r) => [
+        like(pedidos.numeroRastreio, `${r}%`),
+        sql`${r} like ${pedidos.numeroRastreio} || '%'`,
+      ]);
+      const achados = await d
+        .select()
+        .from(pedidos)
+        .where(and(sql`coalesce(${pedidos.numeroRastreio}, '') <> ''`, or(...conds)))
+        .limit(400);
+      if (achados.length === 0) return [];
+      const itens = await d.select().from(itensPedido).where(inArray(itensPedido.pedidoId, achados.map((p) => p.id)));
+      return achados.map((p) => ({
+        numeroPedido: p.numeroPedido,
+        numeroRastreio: (p.numeroRastreio ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase(),
+        clienteNome: p.clienteNome ?? "",
+        itens: itens
+          .filter((i) => i.pedidoId === p.id)
+          .map((i) => ({ sku: i.skuAnuncio ?? "", quantidade: i.quantidade ?? 1, nome: i.nomeProduto ?? "" })),
+      }));
+    }),
+
+  /** Recebe até 25 pedidos por chamada, cada um com seu PDF (Torres + Shopee). */
+  salvarEtiquetasLote: protectedProcedure
+    .input(
+      z.object({
+        loteId: z.number().int().optional(),
+        nomeLote: z.string().max(255).optional(),
+        totalPrevisto: z.number().int().optional(),
+        itens: z
+          .array(
+            z.object({
+              numeroPedido: z.string().min(5).max(100),
+              numeroRastreio: z.string().max(100).optional(),
+              clienteNome: z.string().max(255).optional(),
+              itens: z.array(itemSchema).max(50).default([]),
+              pdfBase64: z.string().min(100).max(8_000_000),
+            })
+          )
+          .min(1)
+          .max(25),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const d = await db();
+
+      let loteId = input.loteId;
+      if (!loteId) {
+        const lote = await criarLoteEtiquetas({
+          nomeArquivoExcel: input.nomeLote ?? `Lote ZPL ${new Date().toISOString().slice(0, 16)}`,
+          arquivos: [],
+          totalPedidos: input.totalPrevisto ?? input.itens.length,
+          status: "concluido",
+          usuarioId: ctx.user.id,
+        });
+        loteId = lote.id;
+      }
+
+      const salvos: string[] = [];
+      const criados: string[] = [];
+      const jaImpressos: string[] = [];
+      const erros: { numeroPedido: string; erro: string }[] = [];
+
+      for (const it of input.itens) {
+        try {
+          const [existente] = await d.select().from(pedidos).where(eq(pedidos.numeroPedido, it.numeroPedido)).limit(1);
+          let pedidoId: number;
+
+          if (existente) {
+            pedidoId = existente.id;
+            // etiqueta já impressa não é trocada (evita imprimir 2 vezes com outro arquivo)
+            const [imp] = await d.select().from(etiquetaImpressoes).where(eq(etiquetaImpressoes.pedidoId, pedidoId)).limit(1).catch(erroTabela);
+            if (imp) {
+              jaImpressos.push(it.numeroPedido);
+              continue;
+            }
+            const dados: Record<string, unknown> = {};
+            if (it.numeroRastreio) dados.numeroRastreio = it.numeroRastreio;
+            if (it.clienteNome && !existente.clienteNome) dados.clienteNome = it.clienteNome;
+            if (Object.keys(dados).length) await d.update(pedidos).set(dados).where(eq(pedidos.id, pedidoId));
+          } else {
+            const [novo] = await d
+              .insert(pedidos)
+              .values({
+                numeroPedido: it.numeroPedido,
+                numeroRastreio: it.numeroRastreio ?? null,
+                clienteNome: it.clienteNome ?? null,
+                plataforma: "shopee",
+                status: "em_separacao",
+                skuPrincipal: it.itens[0]?.sku || null,
+                dadosExtras: { origemImport: "etiquetas-zpl" },
+              })
+              .returning({ id: pedidos.id });
+            pedidoId = novo.id;
+            if (it.itens.length) {
+              await d.insert(itensPedido).values(
+                it.itens.map((i) => ({ pedidoId, skuAnuncio: i.sku || null, nomeProduto: i.nome?.slice(0, 255) || i.sku || null, quantidade: i.quantidade }))
+              );
+            }
+            criados.push(it.numeroPedido);
+          }
+
+          const pdf = Buffer.from(it.pdfBase64, "base64");
+          if (pdf.subarray(0, 4).toString() !== "%PDF") throw new Error("arquivo recebido não é PDF");
+          const { key, url } = await storagePut(`etiquetas/pedidos/${it.numeroPedido}.pdf`, pdf, "application/pdf");
+          // a chave do storage fica em etiquetaNomeArquivo: é por ela que a impressão busca o PDF
+          await anexarEtiquetaAoPedido(pedidoId, url, key, loteId);
+          salvos.push(it.numeroPedido);
+        } catch (e) {
+          if (e instanceof TRPCError) throw e;
+          erros.push({ numeroPedido: it.numeroPedido, erro: String((e as Error)?.message ?? e).slice(0, 200) });
+        }
+      }
+
+      return { loteId, salvos, criados, jaImpressos, erros };
+    }),
+
+  /** Situação de impressão das etiquetas (para a tela de Expedição). */
+  etiquetasStatus: protectedProcedure.query(async () => {
+    const d = await db();
+    const rows = await d
+      .select({
+        pedidoId: etiquetaImpressoes.pedidoId,
+        impressaEm: etiquetaImpressoes.impressaEm,
+        ultimaImpressaoEm: etiquetaImpressoes.ultimaImpressaoEm,
+        vezes: etiquetaImpressoes.vezes,
+        usuarioNome: users.name,
+      })
+      .from(etiquetaImpressoes)
+      .leftJoin(users, eq(users.id, etiquetaImpressoes.usuarioId))
+      .catch(erroTabela);
+    return rows;
+  }),
+
+  /**
+   * Junta os PDFs dos pedidos num arquivo só e marca como impresso.
+   * A trava é gravada ANTES de montar o PDF (insert ... on conflict do nothing):
+   * se duas pessoas clicarem juntas, só uma leva cada etiqueta.
+   */
+  imprimirEtiquetas: protectedProcedure
+    .input(
+      z.object({
+        pedidoIds: z.array(z.number().int()).min(1).max(60),
+        reimprimir: z.boolean().default(false),
+        motivo: z.string().max(300).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const d = await db();
+      if (input.reimprimir) {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Só administrador pode reimprimir etiqueta." });
+        if (!input.motivo?.trim()) throw new TRPCError({ code: "BAD_REQUEST", message: "Informe o motivo da reimpressão." });
+      }
+
+      const lista = await d.select().from(pedidos).where(inArray(pedidos.id, input.pedidoIds));
+      const comEtiqueta = lista.filter((p) => p.etiquetaUrl);
+      const semEtiqueta = lista.filter((p) => !p.etiquetaUrl).map((p) => p.numeroPedido);
+      if (comEtiqueta.length === 0) return { pdfBase64: null, impressos: [], bloqueados: [], semEtiqueta, erros: [] };
+
+      let liberados: number[];
+      const bloqueados: { numeroPedido: string; impressaEm: Date | null }[] = [];
+      const ids = comEtiqueta.map((p) => p.id);
+
+      if (input.reimprimir) {
+        await d
+          .insert(etiquetaImpressoes)
+          .values(ids.map((pedidoId) => ({ pedidoId, usuarioId: ctx.user.id, ultimoMotivo: input.motivo })))
+          .onConflictDoUpdate({
+            target: etiquetaImpressoes.pedidoId,
+            set: { vezes: sql`${etiquetaImpressoes.vezes} + 1`, ultimaImpressaoEm: sql`now()`, ultimoMotivo: input.motivo ?? null, usuarioId: ctx.user.id },
+          })
+          .catch(erroTabela);
+        liberados = ids;
+      } else {
+        const travados = await d
+          .insert(etiquetaImpressoes)
+          .values(ids.map((pedidoId) => ({ pedidoId, usuarioId: ctx.user.id })))
+          .onConflictDoNothing()
+          .returning({ pedidoId: etiquetaImpressoes.pedidoId })
+          .catch(erroTabela);
+        liberados = travados.map((t) => t.pedidoId);
+        const jaFeitos = ids.filter((id) => !liberados.includes(id));
+        if (jaFeitos.length) {
+          const info = await d.select().from(etiquetaImpressoes).where(inArray(etiquetaImpressoes.pedidoId, jaFeitos));
+          for (const id of jaFeitos) {
+            bloqueados.push({
+              numeroPedido: comEtiqueta.find((p) => p.id === id)!.numeroPedido,
+              impressaEm: info.find((i) => i.pedidoId === id)?.impressaEm ?? null,
+            });
+          }
+        }
+      }
+
+      const final = await PDFDocument.create();
+      const impressos: string[] = [];
+      const erros: { numeroPedido: string; erro: string }[] = [];
+      for (const p of comEtiqueta.filter((x) => liberados.includes(x.id))) {
+        try {
+          let bytes: Uint8Array;
+          const chave = p.etiquetaNomeArquivo ?? "";
+          if (chave.startsWith("etiquetas/")) bytes = await storageGetBytes(chave);
+          else if (/^https?:\/\//.test(p.etiquetaUrl!)) bytes = new Uint8Array(await (await fetch(p.etiquetaUrl!)).arrayBuffer());
+          else throw new Error("etiqueta antiga sem arquivo no storage — suba de novo");
+          const doc = await PDFDocument.load(bytes);
+          const paginas = await final.copyPages(doc, doc.getPageIndices());
+          paginas.forEach((pg) => final.addPage(pg));
+          impressos.push(p.numeroPedido);
+        } catch (e) {
+          erros.push({ numeroPedido: p.numeroPedido, erro: String((e as Error)?.message ?? e).slice(0, 200) });
+          // não conseguiu montar: destrava para poder tentar de novo
+          if (!input.reimprimir) await d.delete(etiquetaImpressoes).where(eq(etiquetaImpressoes.pedidoId, p.id));
+        }
+      }
+
+      const pdfBase64 = impressos.length ? Buffer.from(await final.save()).toString("base64") : null;
+      return { pdfBase64, impressos, bloqueados, semEtiqueta, erros };
+    }),
+};
