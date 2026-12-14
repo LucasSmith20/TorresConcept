@@ -1387,7 +1387,7 @@ export async function listMensagensChat(limit = 100) {
     .select({
       id: mensagensChat.id,
       usuarioId: mensagensChat.usuarioId,
-      mensagem: mensagensChat.mensagem,
+      mensagem: mensagensChat.mensagem, tipo: mensagensChat.tipo, audioUrl: mensagensChat.audioUrl, duracaoSegundos: mensagensChat.duracaoSegundos, destinoUserId: mensagensChat.destinoUserId, origem: mensagensChat.origem,
       createdAt: mensagensChat.createdAt,
       usuarioNome: users.name,
     })
