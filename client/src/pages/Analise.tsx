@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -26,9 +26,9 @@ export default function Analise() {
   const { user: me } = useAuth();
   const [, navigate] = useLocation();
 
-  const { data: vendasDiarias } = trpc.analise.vendasDiarias.useQuery({ dias: 30 });
-  const { data: faturamentoMensal } = trpc.analise.faturamentoPorMes.useQuery({ meses: 6 });
-  const { data: produtosEmAlta } = trpc.analise.produtosEmAlta.useQuery({ diasPeriodo: 14, limit: 6 });
+  const [plataforma] = usePlataforma();const { data: vendasDiarias } = trpc.analise.vendasDiarias.useQuery({ dias: 30, plataforma });
+  const { data: faturamentoMensal } = trpc.analise.faturamentoPorMes.useQuery({ meses: 6, plataforma });
+  const { data: produtosEmAlta } = trpc.analise.produtosEmAlta.useQuery({ diasPeriodo: 14, limit: 6, plataforma });
   const { data: despesasCategoria } = trpc.analise.despesasPorCategoria.useQuery({ dias: 30 });
   const { data: despesasMensal } = trpc.analise.despesasPorMes.useQuery({ meses: 6 });
   const { data: previsao } = trpc.analise.previsao.useQuery();
@@ -92,7 +92,7 @@ export default function Analise() {
           <div className="card-premium p-4">
             <div className="flex items-center gap-2">
               <HeartPulse size={16} className={scoreColor} />
-              <p className="text-xs text-muted-foreground">Saúde da empresa</p>
+              <p className="text-xs text-muted-foreground">Saúde da empresa</p><span className="ml-2 text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">consolidado</span>
             </div>
             <div className={cn("inline-flex items-center gap-2 mt-1 px-2 py-0.5 rounded-lg", scoreBg)}>
               <p className={cn("text-xl font-serif font-bold", scoreColor)}>{saude?.score ?? "—"}</p>
@@ -103,7 +103,7 @@ export default function Analise() {
           <div className="card-premium p-4">
             <div className="flex items-center gap-2">
               <Sparkles size={16} className="text-purple-500" />
-              <p className="text-xs text-muted-foreground">Previsão próximo mês</p>
+              <p className="text-xs text-muted-foreground">Previsão próximo mês</p><span className="ml-2 text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">consolidado</span>
             </div>
             {previsao?.confiavel ? (
               <>
@@ -123,7 +123,7 @@ export default function Analise() {
           <div className="card-premium p-4">
             <div className="flex items-center gap-2 mb-3">
               <Sparkles size={16} className="text-primary" />
-              <h3 className="font-serif font-semibold text-sm text-foreground">Dicas</h3>
+              <h3 className="font-serif font-semibold text-sm text-foreground">Dicas</h3><span className="ml-2 text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">consolidado</span>
             </div>
             <div className="space-y-2">
               {dicas.map((d, i) => (
@@ -176,7 +176,7 @@ export default function Analise() {
 
           {/* Despesas por categoria */}
           <div className="card-premium p-4">
-            <h3 className="font-serif font-semibold text-sm text-foreground mb-3">Despesas por Categoria (30 dias)</h3>
+            <h3 className="font-serif font-semibold text-sm text-foreground mb-3">Despesas por Categoria (30 dias) <span className="ml-2 align-middle text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">consolidado</span></h3>
             {despesasCategoriaData.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">Nenhuma despesa paga neste período.</p>
             ) : (
@@ -196,7 +196,7 @@ export default function Analise() {
 
         {/* Despesas mensais */}
         <div className="card-premium p-4">
-          <h3 className="font-serif font-semibold text-sm text-foreground mb-3">Despesas por Mês (últimos 6 meses)</h3>
+          <h3 className="font-serif font-semibold text-sm text-foreground mb-3">Despesas por Mês (últimos 6 meses) <span className="ml-2 align-middle text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">consolidado</span></h3>
           <ResponsiveContainer width="100%" height={200}>
             <BarChart data={despesasMensalData}>
               <CartesianGrid strokeDasharray="3 3" opacity={0.2} />

@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";import { BadgePlataforma } from "@/components/BadgePlataforma";
 import { cn } from "@/lib/utils";
 import {
   CheckCircle2,
@@ -117,7 +117,7 @@ export default function Expedicao() {
   const [selecionados, setSelecionados] = useState<number[]>([]);
   const [nfeLoteResultado, setNfeLoteResultado] = useState<{ pedidoId: number; sucesso: boolean; mensagem: string }[] | null>(null);
 
-  const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
+  const [plataforma]=usePlataforma();const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined, plataforma });
   const etq = useImpressaoEtiquetas(() => refetch());
   const { data: produtos } = trpc.produtos.list.useQuery({}); const gruposPorComprador = (() => { const mapa = new Map<string, { comprador: string; pedidos: number; itens: number }>(); (pedidos ?? []).filter((p: any) => selecionados.includes(p.id)).forEach((p: any) => { const chave = (p.clienteNome || p.cpfCnpjComprador || "Sem comprador").trim(); const atual = mapa.get(chave) ?? { comprador: chave, pedidos: 0, itens: 0 }; atual.pedidos += 1; atual.itens += ((p as any).itens?.length ?? 1); mapa.set(chave, atual); }); return Array.from(mapa.values()); })(); const produtosSemDica = (produtos ?? []).filter((p: any) => !(p.observacoesOperacionais ?? "").trim() && !(p.descricao ?? "").trim());
   const utils = trpc.useUtils();
@@ -429,7 +429,7 @@ export default function Expedicao() {
                               </span>
                             )}
                           </div>
-                          <p className="text-[10px] text-muted-foreground capitalize">{pedido.plataforma}</p>
+                          <div className="mt-0.5"><BadgePlataforma plataforma={pedido.plataforma}/></div>
                         </td>
                         <td className="px-4 py-3 hidden sm:table-cell">
                           <p className="font-mono text-xs text-muted-foreground">{pedido.numeroRastreio ?? "—"}</p>

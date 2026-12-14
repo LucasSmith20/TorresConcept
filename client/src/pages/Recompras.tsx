@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
@@ -36,7 +36,7 @@ export default function Recompras() {
   const [form, setForm] = useState({ produtoId: 0, fornecedorId: 0, quantidadeSugerida: 0, quantidadePedida: 0, custoUnitario: "", observacoes: "" });
   const [statusFilter, setStatusFilter] = useState<string>("");
 
-  const { data: recompras, refetch } = trpc.recompras.list.useQuery();
+  const { data: recompras, refetch } = trpc.recompras.list.useQuery();const [plataforma] = usePlataforma();const { data: anunciosRecompras } = trpc.produtos.anuncios.useQuery();const idsProdutosLojaRecompras = new Set<number>((plataforma === "todas" ? (anunciosRecompras || []) : (anunciosRecompras || []).filter((a: any) => a.plataforma === plataforma)).flatMap((a: any) => (a.variacoes || []).map((v: any) => v.produtoId).filter(Boolean)));
   const { data: abaixoMinimo } = trpc.recompras.abaixoMinimo.useQuery();
   const { data: fornecedores } = trpc.fornecedores.list.useQuery();
   const { data: produtos } = trpc.produtos.list.useQuery({});
@@ -50,7 +50,7 @@ export default function Recompras() {
     onError: (err) => toast.error("Erro: " + err.message),
   });
 
-  const filtered = recompras?.filter((r) => !statusFilter || r.status === statusFilter) ?? [];
+  const filtered = recompras?.filter((r) => (plataforma === "todas" || idsProdutosLojaRecompras.has(r.produtoId)) && (!statusFilter || r.status === statusFilter)) ?? [];
 
   const getNextStatus = (current: StatusRecompra): StatusRecompra | null => {
     const idx = STATUS_FLOW.indexOf(current);
@@ -58,7 +58,7 @@ export default function Recompras() {
   };
 
   return (
-    <TorresLayout title="Recompras" subtitle="Gestão de compras e reposição de estoque">
+    <TorresLayout title="Recompras" subtitle="Gestão de compras e reposição de estoque · estoque físico compartilhado entre lojas">
       <div className="space-y-5">
         {/* Summary */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">

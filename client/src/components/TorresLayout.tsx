@@ -4,7 +4,7 @@ import { BarChart3, Box, ChevronLeft, ChevronRight, Clock, Code2, FileText, Home
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
-import { modulosVisiveisParaUsuario } from "@/lib/modulos"; import SmithFloating from "@/components/SmithFloating";
+import { modulosVisiveisParaUsuario } from "@/lib/modulos"; import SmithFloating from "@/components/SmithFloating";import { SeletorLoja } from "@/components/SeletorLoja";
 interface NavItem{href:string;label:string;icon:typeof Home;adminOnly?:boolean;modulo?:string;}
 const navGroups:{section:string;items:NavItem[]}[]=[
 {section:"Operação",items:[{href:"/dashboard",label:"Dashboard",icon:Home,modulo:"dashboard"},{href:"/etiquetas",label:"Etiquetas",icon:Tag,modulo:"etiquetas"},{href:"/expedicao",label:"Expedição",icon:Truck,modulo:"expedicao"},{href:"/atendimento",label:"Atendimento",icon:MessageSquare,modulo:"atendimento"},{href:"/produtos",label:"Produtos",icon:Box,modulo:"produtos"},{href:"/estoque",label:"Estoque",icon:PackageCheck,modulo:"estoque"},{href:"/recompras",label:"Recompras",icon:RefreshCw,modulo:"recompras"}]},
@@ -12,8 +12,8 @@ const navGroups:{section:string;items:NavItem[]}[]=[
 {section:"Plataforma",items:[{href:"/integracoes",label:"Integrações",icon:Plug,adminOnly:true},{href:"/reputacao",label:"Reputação",icon:Star,adminOnly:true},{href:"/api",label:"API",icon:Code2,adminOnly:true}]},
 {section:"Equipa",items:[{href:"/ponto",label:"Meu Ponto",icon:Clock,modulo:"ponto"},{href:"/chat",label:"Chat da Equipa",icon:MessageCircle,modulo:"chat"},{href:"/ponto-admin",label:"Ponto (Admin)",icon:BarChart3,adminOnly:true},{href:"/usuarios",label:"Usuários",icon:Users,adminOnly:true}]},
 {section:"Cadastros",items:[{href:"/fornecedores",label:"Fornecedores",icon:ShoppingBag,modulo:"fornecedores"},{href:"/recibos",label:"Recibos",icon:FileText,modulo:"recibos"}]}];
-interface TorresLayoutProps{children:React.ReactNode;title?:string;subtitle?:string;}
-export default function TorresLayout({children,title,subtitle}:TorresLayoutProps){
+interface TorresLayoutProps{children:React.ReactNode;title?:string;subtitle?:string;filtroLoja?:"ativo"|"compartilhado";}
+export default function TorresLayout({children,title,subtitle,filtroLoja="ativo"}:TorresLayoutProps){
  const [collapsed,setCollapsed]=useState(false);const [mobileOpen,setMobileOpen]=useState(false);const [location]=useLocation();
  const {user,isAuthenticated,loading}=useAuth();
  const logoutMutation=trpc.auth.logout.useMutation({onSuccess:()=>{window.location.href="/login";}});
@@ -35,7 +35,7 @@ export default function TorresLayout({children,title,subtitle}:TorresLayoutProps
  <div className={cn("border-t border-[#f1ead8] p-3 bg-[#fffdf8]",collapsed&&"flex justify-center")}>{!collapsed?(<div className="flex items-center gap-3"><div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#f6bd5c] to-[#dd7f1d] flex items-center justify-center shrink-0"><span className="text-xs font-black text-[#17150f]">{initials}</span></div><div className="flex-1 min-w-0"><p className="text-xs font-bold text-[#17150f] truncate">{user?.name??"Utilizador"}</p><p className="text-[10px] font-semibold text-[#a39a86] truncate capitalize">{user?.perfilAcesso??"operador"}</p></div><button onClick={()=>logoutMutation.mutate()} className="text-[#b3aa95] hover:text-red-500" title="Sair" disabled={logoutMutation.isPending}><LogOut size={15}/></button></div>):(<button onClick={()=>logoutMutation.mutate()} className="w-9 h-9 rounded-full bg-gradient-to-br from-[#f6bd5c] to-[#dd7f1d] text-xs font-black text-[#17150f]" title="Sair">{initials}</button>)}</div>
  </aside>
  <div className="flex-1 flex flex-col overflow-hidden">
- <header className="flex items-center justify-between px-5 sm:px-6 py-4 bg-white/85 backdrop-blur-xl shadow-[0_2px_16px_rgba(23,21,15,0.06)] border-b border-[#e9e2cf] shrink-0 relative z-10"><div className="flex items-center gap-4 min-w-0"><button onClick={()=>setMobileOpen(!mobileOpen)} className="lg:hidden p-2 rounded-xl hover:bg-[#faf3e0] text-[#6b6552]"><Menu size={20}/></button><div className="min-w-0">{title&&<h1 className="text-lg font-black tracking-tight text-[#17150f] truncate">{title}</h1>}{subtitle&&<p className="text-xs font-medium text-[#a39a86] truncate">{subtitle}</p>}</div></div><div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-100 text-xs font-bold text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"/>Loja aberta · {relogio}</div></header>
+ <header className="flex items-center justify-between px-5 sm:px-6 py-4 bg-white/85 backdrop-blur-xl shadow-[0_2px_16px_rgba(23,21,15,0.06)] border-b border-[#e9e2cf] shrink-0 relative z-10"><div className="flex items-center gap-4 min-w-0"><button onClick={()=>setMobileOpen(!mobileOpen)} className="lg:hidden p-2 rounded-xl hover:bg-[#faf3e0] text-[#6b6552]"><Menu size={20}/></button><div className="min-w-0">{title&&<h1 className="text-lg font-black tracking-tight text-[#17150f] truncate">{title}</h1>}{subtitle&&<p className="text-xs font-medium text-[#a39a86] truncate">{subtitle}</p>}</div></div><SeletorLoja filtro={filtroLoja}/><div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-100 text-xs font-bold text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"/>Loja aberta · {relogio}</div></header>
  <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main><SmithFloating/>
  </div></div>);
 }

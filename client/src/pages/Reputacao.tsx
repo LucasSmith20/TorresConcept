@@ -1,6 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma, infoPlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLocation } from "wouter";
-import { Star, RefreshCw, Send, X, MessageSquareOff, XCircle, ThumbsUp } from "lucide-react";
+import { Star, RefreshCw, Send, X, MessageSquareOff, XCircle, ThumbsUp, Store } from "lucide-react";
 
 function Estrelas({ nota }: { nota: number }) {
   return (
@@ -22,7 +22,7 @@ function Estrelas({ nota }: { nota: number }) {
 }
 
 export default function Reputacao() {
-  const { user: me } = useAuth();
+  const [plataforma] = usePlataforma();const { user: me } = useAuth();
   const [, navigate] = useLocation();
   const [tab, setTab] = useState<"avaliacoes" | "modelos">("avaliacoes");
   const [filtro, setFiltro] = useState<"pendentes" | "todas">("pendentes");
@@ -90,7 +90,7 @@ export default function Reputacao() {
   const distribuicao = stats?.distribuicao ?? {};
   const maxDistribuicao = Math.max(1, ...Object.values(distribuicao) as number[]);
 
-  const textoResposta = (id: number, sugestao: string | null) => respostas[id] ?? sugestao ?? "";
+  const textoResposta = (id: number, sugestao: string | null) => respostas[id] ?? sugestao ?? "";if (plataforma === "mercado_livre" || plataforma === "tiktok") { return (<TorresLayout title="Reputação" subtitle="Avaliações e reputação da loja"><div className="rounded-3xl border border-[#e9e2cf] bg-white p-10 text-center shadow-sm"><div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-700"><Store size={28}/></div><h2 className="font-serif text-xl font-semibold text-foreground">Nenhuma loja conectada ainda</h2><p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">A {infoPlataforma(plataforma).label} ainda não está conectada. Conecte a loja em Integrações para ver as avaliações e a reputação aqui.</p><Button className="mt-6" onClick={() => navigate("/integracoes")}>Conectar em Integrações</Button></div></TorresLayout>); }
 
   return (
     <TorresLayout title="Reputação" subtitle="Avaliações da Shopee e respostas automáticas com revisão">

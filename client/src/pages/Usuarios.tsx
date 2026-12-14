@@ -179,7 +179,7 @@ export default function Usuarios() {
   };
 
   return (
-    <TorresLayout title="Gestão de Usuários" subtitle="Administre os acessos e perfis da equipa">
+    <TorresLayout filtroLoja="compartilhado" title="Gestão de Usuários" subtitle="Administre os acessos e perfis da equipa">
       <div className="space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">

@@ -162,7 +162,7 @@ export default function Financeiro() {
   };
 
   return (
-    <TorresLayout title="Financeiro" subtitle="Contas a pagar, a receber e fluxo de caixa">
+    <TorresLayout filtroLoja="compartilhado" title="Financeiro" subtitle="Contas a pagar, a receber e fluxo de caixa · consolidado de todas as lojas">
       <div className="space-y-6">
         {/* Tabs */}
         <div className="flex gap-1 p-1 bg-muted rounded-xl w-fit">

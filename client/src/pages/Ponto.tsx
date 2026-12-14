@@ -143,7 +143,7 @@ export default function Ponto() {
   })();
 
   return (
-    <TorresLayout title="Meu Ponto" subtitle="Registo de jornada, vales e atestados">
+    <TorresLayout filtroLoja="compartilhado" title="Meu Ponto" subtitle="Registo de jornada, vales e atestados">
       <div className="space-y-5 max-w-4xl">
         {/* Today's Clock Card */}
         <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
