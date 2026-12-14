@@ -18,7 +18,7 @@ import {
   Trash2,
   Truck,
   X,
-  Upload,  Users,  Lightbulb,} from "lucide-react";
+  Upload,  Users,  Lightbulb, Printer,} from "lucide-react";
 import { useState, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
