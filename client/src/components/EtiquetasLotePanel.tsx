@@ -5,9 +5,9 @@
  *  - Imprimir: junta os PDFs num arquivo só e trava cada etiqueta (1 impressão por pedido).
  *    Reimpressão só para admin, com motivo.
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, FileSpreadsheet, Loader2, Lock, Printer, RotateCcw, Upload, AlertTriangle, PackageCheck } from "lucide-react";
+import { CheckCircle2, FileSpreadsheet, Loader2, Upload, AlertTriangle, PackageCheck, X, Sparkles, Check, Eye, Wand2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -74,6 +74,7 @@ export function useImpressaoEtiquetas(onAtualizado?: () => void) {
         (res.avisos ?? []).forEach((a) => avisos.add(a));
       }
       if (pdfs.length) {
+        window.dispatchEvent(new Event("etiquetas:impressas"));
         const { juntarPdfs } = await import("@/lib/etiquetasLote");
         const url = URL.createObjectURL(await juntarPdfs(pdfs));
         if (janela) janela.location.href = url;
@@ -104,11 +105,24 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
   const buscarMut = trpc.pedidos.buscarParaEtiquetas.useMutation();
   const salvarMut = trpc.pedidos.salvarEtiquetasLote.useMutation();
   const anexarPdfMut = trpc.pedidos.anexarEtiquetaLote.useMutation();
+  const textosQuery = trpc.pedidos.skuEtiquetasListar.useQuery(undefined, { retry: false });
+  const registrarSkusMut = trpc.pedidos.skuEtiquetasRegistrarPendentes.useMutation();
+  void impressoes;
 
-  const comEtiqueta = pedidos.filter((p) => p.etiquetaUrl);
-  const pendentes = comEtiqueta.filter((p) => !impressoes.has(p.id));
-  const impressas = comEtiqueta.filter((p) => impressoes.has(p.id));
-  const selecionadasPendentes = pendentes.filter((p) => selecionados.includes(p.id));
+  // depois de imprimir, o resumo do lote some (não fica eternamente na tela)
+  useEffect(() => {
+    const limpar = () => {
+      setResumo(null);
+      setAlertasDup([]);
+    };
+    const abrir = () => inputRef.current?.click(); // botão "Subir etiquetas" da barra de etapas
+    window.addEventListener("etiquetas:impressas", limpar);
+    window.addEventListener("etiquetas:abrir-upload", abrir);
+    return () => {
+      window.removeEventListener("etiquetas:impressas", limpar);
+      window.removeEventListener("etiquetas:abrir-upload", abrir);
+    };
+  }, []);
 
   // ─────────── subir ───────────
   async function subir(files: FileList | null) {
@@ -127,6 +141,10 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
 
       setProgresso({ msg: "Carregando gerador de etiquetas" });
       const lib = await import("@/lib/etiquetasLote");
+      // textos de etiqueta aprovados no sistema entram antes do mapa fixo
+      const aprovados: Record<string, [string, string]> = {};
+      for (const t of textosQuery.data ?? []) if (t.status === "aprovado") aprovados[t.sku] = [t.titulo, t.dica];
+      lib.definirTextosAprovados(aprovados);
       const r = await lib.processarLoteEtiquetas(
         zpl,
         planilha,
@@ -159,6 +177,11 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
         (res.avisos ?? []).forEach((a) => avisos.add(a));
       }
       avisos.forEach((a) => toast.warning(a));
+      if (r.skusSemMapaDetalhe.length) {
+        setProgresso({ msg: "Criando sugestão de título e dica para produtos novos" });
+        await registrarSkusMut.mutateAsync({ itens: r.skusSemMapaDetalhe.slice(0, 50).map((x) => ({ sku: x.sku, nomeShopee: x.nome })) }).catch((e) => toast.error(e.message));
+        textosQuery.refetch();
+      }
       setResumo({ salvos, criados, jaImpressos, erros, etiquetasLidas: r.etiquetasLidas, porNumero: r.vinculadosPorNumero, sobras: r.sobras, semRastreio: r.semRastreio, pedidosSemEtiqueta: r.pedidosSemEtiqueta, skusSemMapa: r.skusSemMapa });
       toast.success(`${salvos} etiqueta(s) prontas e vinculadas aos pedidos`);
       onAtualizado();
@@ -218,7 +241,10 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
 
       {alertasDup.length > 0 && (<div className="text-xs bg-red-100 border-2 border-red-500 text-red-900 rounded-lg px-3 py-2"><div className="font-bold">ATENÇÃO — duplicados/risco neste envio:</div><ul className="list-disc pl-4 mt-1">{alertasDup.map((a, i) => (<li key={i}>{a}</li>))}</ul></div>)}{resumo && (
         <div className="bg-white border border-[#e8a93d]/40 rounded-xl p-4 shadow-sm space-y-3 text-sm">
-          <div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={16} className="text-emerald-600" />Lote processado</div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={16} className="text-emerald-600" />Lote processado</div>
+            <button onClick={() => { setResumo(null); setAlertasDup([]); }} className="p-1 rounded-lg text-muted-foreground hover:bg-muted" title="Fechar"><X size={15} /></button>
+          </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
             <Kpi titulo="Etiquetas lidas" valor={resumo.etiquetasLidas} />
             <Kpi titulo="Vinculadas a pedidos" valor={resumo.salvos} destaque sub={`${resumo.porNumero} pelo nº do pedido`} />
@@ -228,31 +254,12 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
           <Alerta titulo="Etiquetas sem pedido no sistema" itens={resumo.sobras.map((s) => `${s.pedidoLido || "nº ilegível"} · ${s.rastreio || "sem rastreio"} (${s.arquivo.split("/").pop()} #${s.sequencia})`)} dica="O pedido ainda não foi importado no sistema (ou o nº não pôde ser lido). Importe os pedidos, ou suba junto a planilha exportada da Shopee, e envie estas etiquetas de novo." />
           <Alerta titulo="Etiquetas ilegíveis (sem QR e sem nº do pedido)" itens={resumo.semRastreio.map((s) => `${s.arquivo.split("/").pop()} #${s.sequencia}`)} />
           <Alerta titulo="Pedidos da planilha sem etiqueta" itens={resumo.pedidosSemEtiqueta} dica="Faltou gerar/baixar o ZPL desses pedidos na Shopee. Baixe e suba só eles." />
-          <Alerta titulo="SKUs sem nome/dica no mapa (saem como 'Produto não mapeado')" itens={resumo.skusSemMapa} />
+          <Alerta titulo="Produtos novos sem texto de etiqueta (sugestão criada — aprove no quadro abaixo)" itens={resumo.skusSemMapa} />
           <Alerta titulo="Erros ao salvar" itens={resumo.erros.map((e) => `${e.numeroPedido}: ${e.erro}`)} />
         </div>
       )}
 
-      {comEtiqueta.length > 0 && (
-        <div className="bg-white border border-[#e8a93d]/40 rounded-xl p-4 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="inline-flex items-center gap-1.5 font-semibold"><Printer size={16} />Etiquetas</span>
-              <span className="text-[#c56f14] font-semibold tabular-nums">{pendentes.length} para imprimir</span>
-              <span className="text-muted-foreground tabular-nums">{impressas.length} já impressas</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={ocupado || !pendentes.length} onClick={() => imprimir(pendentes.map((p) => p.id))} className="gap-1.5">
-                {imprimindo ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />}Imprimir pendentes ({pendentes.length})
-              </Button>
-              <Button size="sm" variant="outline" disabled={ocupado || !selecionadasPendentes.length} onClick={() => imprimir(selecionadasPendentes.map((p) => p.id))} className="gap-1.5">
-                <Printer size={14} />Imprimir selecionadas ({selecionadasPendentes.length})
-              </Button>
-            </div>
-          </div>
-          <p className="text-[11px] text-muted-foreground">Cada pedido da lista abaixo tem o seu botão de etiqueta. Depois de impressa, a etiqueta fica travada (só admin reimprime, com motivo).</p>
-        </div>
-      )}
+      <AprovacaoTextosEtiqueta textos={textosQuery.data ?? []} erro={textosQuery.error?.message} onSalvo={() => textosQuery.refetch()} />
     </div>
   );
 }
@@ -274,6 +281,82 @@ function Alerta({ titulo, itens, dica }: { titulo: string; itens: string[]; dica
       <div className="flex items-center gap-1.5 font-medium text-amber-800"><AlertTriangle size={13} />{titulo} ({itens.length})</div>
       <div className="text-amber-700 break-words">{itens.slice(0, 12).join(" · ")}{itens.length > 12 ? ` · +${itens.length - 12} mais` : ""}</div>
       {dica && <div className="text-amber-700/80">{dica}</div>}
+    </div>
+  );
+}
+
+// ───────────────────────── aprovação dos textos da etiqueta por SKU ─────────────────────────
+type TextoSku = { sku: string; titulo: string; dica: string; status: string; nomeShopee: string | null; origem: string };
+
+function AprovacaoTextosEtiqueta({ textos, erro, onSalvo }: { textos: TextoSku[]; erro?: string; onSalvo: () => void }) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const pendentes = textos.filter((t) => t.status === "pendente");
+  if (erro) return <div className="text-xs bg-red-50 border border-red-200 text-red-800 rounded-lg px-3 py-2">{erro}</div>;
+  if (!pendentes.length) return null;
+  return (
+    <div className="rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white p-4 shadow-sm space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center"><Sparkles size={15} /></span>
+        <div>
+          <div className="text-sm font-semibold">Produtos novos aguardando aprovação ({pendentes.length})</div>
+          <div className="text-[11px] text-muted-foreground">
+            {isAdmin ? "Confira o título (é o que a equipe usa para separar) e a dica de uso. Aprovado, passa a sair nas próximas etiquetas." : "Aguardando aprovação do administrador."}
+          </div>
+        </div>
+      </div>
+      <div className="space-y-2">
+        {pendentes.map((t) => (
+          <LinhaTexto key={t.sku} t={t} podeEditar={isAdmin} onSalvo={onSalvo} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LinhaTexto({ t, podeEditar, onSalvo }: { t: TextoSku; podeEditar: boolean; onSalvo: () => void }) {
+  const [titulo, setTitulo] = useState(t.titulo);
+  const [dica, setDica] = useState(t.dica);
+  const [previa, setPrevia] = useState<string | null>(null);
+  const salvarMut = trpc.pedidos.skuEtiquetasSalvar.useMutation({ onSuccess: () => { toast.success(`${t.sku} salvo`); onSalvo(); }, onError: (e) => toast.error(e.message) });
+  const sugerirMut = trpc.pedidos.skuEtiquetasSugerir.useMutation({ onSuccess: (r) => { setTitulo(r.titulo); setDica(r.dica); if (r.origem !== "ia") toast.message("Sugestão automática (configure ANTHROPIC_API_KEY no Render para sugestões com IA)."); }, onError: (e) => toast.error(e.message) });
+
+  async function verPrevia() {
+    const lib = await import("@/lib/etiquetasLote");
+    lib.definirTextosAprovados({ [t.sku]: [titulo, dica] });
+    const c = await lib.desenharEtiquetaTorres("Cliente", [{ sku: t.sku, quantidade: 1 }]);
+    lib.definirTextosAprovados({});
+    setPrevia(c.toDataURL("image/png"));
+  }
+
+  return (
+    <div className="rounded-xl border border-violet-100 bg-white p-3 grid md:grid-cols-[1fr_auto] gap-3">
+      <div className="space-y-1.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="font-mono font-semibold bg-violet-100 text-violet-800 rounded px-1.5 py-0.5">{t.sku}</span>
+          {t.origem === "ia" && <span className="inline-flex items-center gap-1 text-violet-700"><Wand2 size={11} />sugerido por IA</span>}
+          {t.nomeShopee && <span className="text-muted-foreground truncate" title={t.nomeShopee}>Shopee: {t.nomeShopee}</span>}
+        </div>
+        <input disabled={!podeEditar} value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} className="w-full text-sm font-semibold border border-border rounded-lg px-2.5 py-1.5 bg-background" placeholder="Título na etiqueta" />
+        <textarea disabled={!podeEditar} value={dica} onChange={(e) => setDica(e.target.value)} rows={2} maxLength={400} className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 bg-background resize-none" placeholder="Dica de uso" />
+        {previa && <img src={previa} alt="Prévia da etiqueta" className="w-44 border rounded-lg shadow-sm mt-1" />}
+      </div>
+      <div className="flex md:flex-col gap-1.5 md:w-36">
+        <Button size="sm" variant="outline" className="gap-1" onClick={verPrevia}><Eye size={13} />Prévia</Button>
+        {podeEditar && (
+          <>
+            <Button size="sm" variant="outline" className="gap-1" disabled={sugerirMut.isPending} onClick={() => sugerirMut.mutate({ sku: t.sku })}>
+              {sugerirMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}Sugerir de novo
+            </Button>
+            <Button size="sm" className="gap-1 bg-emerald-600 hover:bg-emerald-700 text-white" disabled={salvarMut.isPending} onClick={() => salvarMut.mutate({ sku: t.sku, titulo, dica, status: "aprovado" })}>
+              <Check size={13} />Aprovar
+            </Button>
+            <Button size="sm" variant="ghost" className="gap-1 text-muted-foreground" disabled={salvarMut.isPending} onClick={() => salvarMut.mutate({ sku: t.sku, titulo, dica, status: "rejeitado" })}>
+              <X size={13} />Rejeitar
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 }
