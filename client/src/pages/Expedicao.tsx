@@ -137,7 +137,7 @@ export default function Expedicao() {
     onError: (err) => toast.error(err.message),
   });
 
-  const emitirLoteMutation = trpc.nfe.emitirLote.useMutation({
+  const registrarComandoMutation = trpc.chat.registrarComando.useMutation({ onSuccess: () => toast.success("Pedido enviado pro Smith!"), onError: (err) => toast.error("Erro: " + err.message) }); const emitirLoteMutation = trpc.nfe.emitirLote.useMutation({
     onSuccess: (resultados) => {
       const sucesso = resultados.filter((r) => r.sucesso).length;
       const erro = resultados.length - sucesso;
@@ -347,7 +347,7 @@ export default function Expedicao() {
               className="gap-1.5"
             >
               {gerarCustomLoteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Layers size={14} />}
-              Gerar Nossas Etiquetas
+              Gerar Nossas Etiquetas</Button><Button size="sm" variant="outline" disabled={registrarComandoMutation.isPending} onClick={() => registrarComandoMutation.mutate({ comando: "gerar_notas_pendentes" })} className="gap-1.5">{registrarComandoMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Receipt size={14} />}Pedir nota + etiqueta pro Smith</Button><Button size="sm" variant="outline" className="gap-1.5">
             </Button>
             <button
               onClick={() => { setSelecionados([]); setNfeLoteResultado(null); }}
