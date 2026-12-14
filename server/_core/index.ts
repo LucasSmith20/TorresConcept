@@ -1,9 +1,26 @@
 import { createServer } from "http";
 import net from "net";
+import express from "express";
+import fs from "fs";
+import path from "path";
 import { createApp } from "./app";
-import { serveStatic, setupVite } from "./vite";
 
 export const app = createApp();
+
+function serveStatic(app: ReturnType<typeof createApp>) {
+  const distPath = process.env.NODE_ENV === "development"
+    ? path.resolve(import.meta.dirname, "../../dist/public")
+    : path.resolve(import.meta.dirname, "public");
+  if (!fs.existsSync(distPath)) {
+    console.error(
+      `Could not find the build directory: ${distPath}, make sure to build the client first`
+    );
+  }
+  app.use(express.static(distPath));
+  app.use("*", (_req, res) => {
+    res.sendFile(path.resolve(distPath, "index.html"));
+  });
+}
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -29,6 +46,8 @@ async function startServer() {
 
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
+    const viteModulePath = "./vite";
+    const { setupVite } = await import(viteModulePath);
     await setupVite(app, server);
   } else {
     serveStatic(app);
