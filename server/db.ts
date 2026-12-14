@@ -410,8 +410,7 @@ export async function createPedidoManual(data: {
     plataforma: data.plataforma,
     observacoes: data.observacoes,
     dadosExtras: data.dadosExtras,
-    skuPrincipal,
-  });
+    skuPrincipal, }).onConflictDoUpdate({ target: pedidos.numeroPedido, set: { clienteNome: data.clienteNome, plataforma: data.plataforma, observacoes: data.observacoes, dadosExtras: data.dadosExtras, skuPrincipal } });
   const insertId = (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
   for (const item of data.itens) {
     await db.insert(itensPedido).values({
