@@ -15,7 +15,7 @@ import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { etiquetaImpressoes, itensPedido, pedidos, skuEtiquetas, users } from "../drizzle/schema";
 import { adminProcedure, protectedProcedure } from "./_core/trpc";
-import { anexarEtiquetaAoPedido, criarLoteEtiquetas, getDb } from "./db";
+import { anexarEtiquetaAoPedido, criarLoteEtiquetas, getDb, guardarEtiquetaOrfa, vincularEtiquetasOrfasPendentes } from "./db";
 import { storageGetBytes, storagePut } from "./storage";
 
 const MSG_TABELA =
@@ -320,7 +320,7 @@ export const etiquetasLoteProcedures = {
         }
       }
 
-      return { loteId, salvos, criados, jaImpressos, erros, avisos: Array.from(avisos) };
+      await vincularEtiquetasOrfasPendentes().catch(() => undefined); return { loteId, salvos, criados, jaImpressos, erros, avisos: Array.from(avisos) };
     }),
 
   /** Situação de impressão das etiquetas (para a tela de Expedição). */
