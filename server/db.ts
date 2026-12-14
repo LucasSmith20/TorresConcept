@@ -15,7 +15,7 @@ import {
   itensPedido,
   kitComponentes,
   logsIntegracao,
-  lotesEtiquetas,
+  lotesEtiquetas, etiquetasOrfas,
   movimentacoesEstoque,
   pagamentosFuncionarios,
   pedidos,
@@ -386,7 +386,7 @@ export async function getPedidoByNumeroPedido(numeroPedido: string) {
 export async function createPedido(data: InsertPedido) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  await db.insert(pedidos).values(data).onConflictDoUpdate({ target: pedidos.numeroPedido, set: data });
+  await db.insert(pedidos).values(data).onConflictDoUpdate({ target: pedidos.numeroPedido, set: data }); await vincularOrfasDoPedido(data.numeroPedido, data.numeroRastreio ?? "").catch(() => 0);
 }
 
 // Cria um pedido manualmente (sem passar pela sincronização Shopee) — usado
@@ -1629,4 +1629,73 @@ export async function buscarPedidoPorRastreioPrefixo(prefixo: string) {
   if (!db || !prefixo) return null;
   const rows = await db.select().from(pedidos).where(sql`${pedidos.numeroRastreio} like ${prefixo + "%"}`).limit(1);
   return rows[0] ?? null;
+}
+
+
+// ─── FILA DE ETIQUETAS ÓRFÃS (sem pedido ainda) ───
+export interface NovaEtiquetaOrfa {
+  numeroPedido?: string | null;
+  numeroRastreio?: string | null;
+  clienteNome?: string | null;
+  pdfUrl: string;
+  pdfKey?: string | null;
+  nomeArquivo?: string | null;
+}
+export async function guardarEtiquetaOrfa(dados: NovaEtiquetaOrfa): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.insert(etiquetasOrfas).values({
+    numeroPedido: dados.numeroPedido || null,
+    numeroRastreio: dados.numeroRastreio || null,
+    clienteNome: dados.clienteNome || null,
+    pdfUrl: dados.pdfUrl,
+    pdfKey: dados.pdfKey ?? null,
+    nomeArquivo: dados.nomeArquivo ?? null,
+  });
+}
+function rastreioCasa(a: string, b: string): boolean {
+  const x = a.trim();
+  const y = b.trim();
+  if (!x || !y) return false;
+  return x === y || x.startsWith(y) || y.startsWith(x);
+}
+export async function vincularOrfasDoPedido(numeroPedido: string, numeroRastreio: string): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const np = (numeroPedido ?? "").trim();
+  const nr = (numeroRastreio ?? "").trim();
+  if (!np && !nr) return 0;
+  let pedido: typeof pedidos.$inferSelect | undefined;
+  if (np) {
+    const rows = await db.select().from(pedidos).where(eq(pedidos.numeroPedido, np)).limit(1);
+    pedido = rows[0];
+  }
+  if (!pedido && nr) {
+    const rows = await db.select().from(pedidos).where(eq(pedidos.numeroRastreio, nr)).limit(1);
+    pedido = rows[0];
+  }
+  if (!pedido || pedido.etiquetaUrl) return 0;
+  const aguardando = await db.select().from(etiquetasOrfas).where(eq(etiquetasOrfas.status, "aguardando"));
+  aguardando.sort((a, b) => a.id - b.id);
+  const orfa = aguardando.find((o) => (np !== "" && o.numeroPedido === np) || (nr !== "" && o.numeroRastreio !== null && rastreioCasa(o.numeroRastreio, nr)));
+  if (!orfa) return 0;
+  await db.update(pedidos).set({ etiquetaUrl: orfa.pdfUrl, etiquetaNomeArquivo: (orfa.nomeArquivo ?? orfa.pdfKey ?? "").slice(0, 255) || undefined, updatedAt: new Date() }).where(eq(pedidos.id, pedido.id));
+  if (pedido.status === "em_separacao" || pedido.status === "nao_pago") {
+    try {
+      await db.update(pedidos).set({ status: "etiqueta_gerada" }).where(eq(pedidos.id, pedido.id));
+    } catch { /* enum pode não existir neste ambiente */ }
+  }
+  await db.update(etiquetasOrfas).set({ status: "vinculada", pedidoId: pedido.id, vinculadaEm: new Date() }).where(eq(etiquetasOrfas.id, orfa.id));
+  return 1;
+}
+export async function vincularEtiquetasOrfasPendentes(): Promise<{ vinculadas: number; restantes: number }> {
+  const db = await getDb();
+  if (!db) return { vinculadas: 0, restantes: 0 };
+  const aguardando = await db.select().from(etiquetasOrfas).where(eq(etiquetasOrfas.status, "aguardando"));
+  aguardando.sort((a, b) => a.id - b.id);
+  let vinculadas = 0;
+  for (const o of aguardando) {
+    vinculadas += await vincularOrfasDoPedido(o.numeroPedido ?? "", o.numeroRastreio ?? "").catch(() => 0);
+  }
+  return { vinculadas, restantes: Math.max(0, aguardando.length - vinculadas) };
 }
