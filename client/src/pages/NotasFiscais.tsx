@@ -128,7 +128,7 @@ export default function NotasFiscais() {
   };
 
   return (
-    <TorresLayout title="Notas Fiscais" subtitle="Emissão de NF-e via Focus NFe, XML/DANFE e cancelamentos">
+    <TorresLayout filtroLoja="compartilhado" title="Notas Fiscais" subtitle="Emissão de NF-e via Focus NFe, XML/DANFE e cancelamentos · consolidado de todas as lojas">
       <div className="space-y-6">
         {/* Tabs */}
         <div className="flex items-center gap-1 border-b border-border">
