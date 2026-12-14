@@ -386,7 +386,7 @@ export async function getPedidoByNumeroPedido(numeroPedido: string) {
 export async function createPedido(data: InsertPedido) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  await db.insert(pedidos).values(data);
+  await db.insert(pedidos).values(data).onConflictDoUpdate({ target: pedidos.numeroPedido, set: data });
 }
 
 // Cria um pedido manualmente (sem passar pela sincronização Shopee) — usado
