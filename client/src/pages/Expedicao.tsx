@@ -18,38 +18,50 @@ import {
   Trash2,
   Truck,
   X,
-  Upload,  Users,  Lightbulb, Printer,} from "lucide-react";
+  Upload,  Users,  Lightbulb, Printer, Lock, RotateCcw,} from "lucide-react";
 import { useState, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import EtiquetasLotePanel from "@/components/EtiquetasLotePanel";
+import EtiquetasLotePanel, { useImpressaoEtiquetas } from "@/components/EtiquetasLotePanel";
 
 const STATUS_OPTIONS = [
   { value: "", label: "Todos" },
   { value: "em_separacao", label: "Em Separação" },
+  { value: "etiqueta_gerada", label: "Etiqueta Gerada" },
+  { value: "etiqueta_impressa", label: "Etiqueta Impressa" },
   { value: "separado", label: "Separado" },
   { value: "embalado", label: "Embalado" },
-  { value: "etiqueta_impressa", label: "Etiqueta Impressa" },
   { value: "despachado", label: "Despachado" },
 ];
 
-const STATUS_FLOW = ["em_separacao", "separado", "embalado", "etiqueta_impressa", "despachado"] as const;
+const STATUS_FLOW = ["em_separacao", "etiqueta_gerada", "etiqueta_impressa", "separado", "embalado", "despachado"] as const;
 type StatusType = typeof STATUS_FLOW[number];
 
 const STATUS_LABELS: Record<StatusType, string> = {
   em_separacao: "Em Separação",
+  etiqueta_gerada: "Etiqueta Gerada",
+  etiqueta_impressa: "Etiqueta Impressa",
   separado: "Separado",
   embalado: "Embalado",
-  etiqueta_impressa: "Etiqueta Impressa",
   despachado: "Despachado",
+};
+// status fora do fluxo da expedição (vêm da importação da Shopee)
+const STATUS_LABELS_EXTRA: Record<string, string> = { nao_pago: "Não pago", cancelado: "Cancelado" };
+// Etiqueta Gerada / Impressa são marcadas pelo sistema (upload e impressão); o botão manual pula essas etapas
+const PROXIMO_STATUS: Partial<Record<StatusType, StatusType>> = {
+  em_separacao: "separado",
+  etiqueta_impressa: "separado",
+  separado: "embalado",
+  embalado: "despachado",
 };
 
 const STATUS_ICONS: Record<StatusType, React.ElementType> = {
   em_separacao: Package,
+  etiqueta_gerada: Tag,
+  etiqueta_impressa: Printer,
   separado: CheckCircle2,
   embalado: Package,
-  etiqueta_impressa: Tag,
   despachado: Truck,
 };
 
@@ -105,6 +117,7 @@ export default function Expedicao() {
   const [nfeLoteResultado, setNfeLoteResultado] = useState<{ pedidoId: number; sucesso: boolean; mensagem: string }[] | null>(null);
 
   const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
+  const etq = useImpressaoEtiquetas(() => refetch());
   const { data: produtos } = trpc.produtos.list.useQuery({}); const gruposPorComprador = (() => { const mapa = new Map<string, { comprador: string; pedidos: number; itens: number }>(); (pedidos ?? []).filter((p: any) => selecionados.includes(p.id)).forEach((p: any) => { const chave = (p.clienteNome || p.cpfCnpjComprador || "Sem comprador").trim(); const atual = mapa.get(chave) ?? { comprador: chave, pedidos: 0, itens: 0 }; atual.pedidos += 1; atual.itens += ((p as any).itens?.length ?? 1); mapa.set(chave, atual); }); return Array.from(mapa.values()); })(); const produtosSemDica = (produtos ?? []).filter((p: any) => !(p.observacoesOperacionais ?? "").trim() && !(p.descricao ?? "").trim());
   const utils = trpc.useUtils();
   const updateStatusMutation = trpc.pedidos.updateStatus.useMutation({
@@ -230,10 +243,7 @@ export default function Expedicao() {
     else setSelecionados(filtered.map((p) => p.id));
   };
 
-  const getNextStatus = (current: StatusType): StatusType | null => {
-    const idx = STATUS_FLOW.indexOf(current);
-    return idx < STATUS_FLOW.length - 1 ? STATUS_FLOW[idx + 1] : null;
-  };
+  const getNextStatus = (current: StatusType): StatusType | null => PROXIMO_STATUS[current] ?? null;
 
   const countByStatus = (s: string) => pedidos?.filter((p) => p.status === s).length ?? 0;
 
@@ -259,7 +269,7 @@ export default function Expedicao() {
     <TorresLayout title="Expedição" subtitle="Separação, embalagem e despacho de pedidos">
       <div className="space-y-5">
         {/* Status Summary */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {STATUS_FLOW.map((s) => {
             const Icon = STATUS_ICONS[s];
             return (
@@ -456,7 +466,7 @@ export default function Expedicao() {
                         </td>
                         <td className="px-4 py-3">
                           <span className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold", `status-${currentStatus}`)}>
-                            {STATUS_LABELS[currentStatus]}
+                            {STATUS_LABELS[currentStatus] ?? STATUS_LABELS_EXTRA[currentStatus] ?? currentStatus}
                           </span>
                         </td>
                         <td className="px-4 py-3 hidden lg:table-cell">
@@ -466,6 +476,37 @@ export default function Expedicao() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-2">
+                            {/* Etiqueta (Torres + Shopee) vinculada ao pedido: imprime 1 vez; depois fica travada */}
+                            {pedido.etiquetaUrl && (() => {
+                              const imp = etq.impressoes.get(pedido.id);
+                              if (!imp) {
+                                return (
+                                  <button
+                                    onClick={() => etq.imprimir([pedido.id])}
+                                    disabled={etq.imprimindo}
+                                    title="Imprimir etiqueta (Torres + Shopee)"
+                                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#f6bd5c]/25 text-[#8a5a12] hover:bg-[#f6bd5c] hover:text-[#17150f] font-semibold transition-all"
+                                  >
+                                    <Printer size={13} /> Etiqueta
+                                  </button>
+                                );
+                              }
+                              return (
+                                <span className="inline-flex items-center gap-1">
+                                  <span
+                                    title={`Etiqueta impressa em ${new Date(imp.impressaEm).toLocaleString("pt-BR")}${imp.usuarioNome ? ` por ${imp.usuarioNome}` : ""}${imp.vezes > 1 ? ` (${imp.vezes}x)` : ""}`}
+                                    className="inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium"
+                                  >
+                                    <Lock size={11} /> Impressa
+                                  </span>
+                                  {etq.isAdmin && (
+                                    <button onClick={() => etq.imprimir([pedido.id], true)} disabled={etq.imprimindo} title="Reimprimir (admin, com motivo)" className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-all">
+                                      <RotateCcw size={13} />
+                                    </button>
+                                  )}
+                                </span>
+                              );
+                            })()}
                             {/* Eye button — always visible, shows product info or 'no SKU' message */}
                             <button
                               onClick={() => setViewSku(pedido.skuPrincipal ?? "__sem_sku__")}
