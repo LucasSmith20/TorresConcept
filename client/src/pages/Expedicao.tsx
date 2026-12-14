@@ -94,7 +94,7 @@ const novoPedidoTesteInicial = () => ({
 });
 
 export default function Expedicao() {
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(""); const [entregaFilter, setEntregaFilter] = useState<"todos" | "rapida" | "normal">("todos");
   const [search, setSearch] = useState("");
   const [viewSku, setViewSku] = useState<string | null>(null);
   const [nfeDialogPedidoId, setNfeDialogPedidoId] = useState<number | null>(null);
@@ -215,7 +215,7 @@ export default function Expedicao() {
     });
   };
 
-  const filtered = pedidos?.filter((p) => {
+  const isEntregaRapida = (p: any) => ((p.dadosExtras as { opcaoEnvio?: string } | null)?.opcaoEnvio ?? "") === "Entrega Rápida"; const countRapida = pedidos?.filter(isEntregaRapida).length ?? 0; const countNormal = (pedidos?.length ?? 0) - countRapida; const filtered = pedidos?.filter((p) => { const rapida = isEntregaRapida(p); if (entregaFilter === "rapida" && !rapida) return false; if (entregaFilter === "normal" && rapida) return false;
     if (!search) return true;
     const s = search.toLowerCase();
     return (
@@ -282,7 +282,7 @@ export default function Expedicao() {
         </div>
 
         {/* Filters */}
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row gap-3"><div className="relative"><select value={entregaFilter} onChange={(e) => setEntregaFilter(e.target.value as "todos" | "rapida" | "normal")} className="appearance-none pl-4 pr-10 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer" title="Filtrar por tipo de entrega"><option value="todos">Todas as entregas ({pedidos?.length ?? 0})</option><option value="rapida">Entrega Rápida ({countRapida})</option><option value="normal">Normal ({countNormal})</option></select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" /></div>
           <div className="relative flex-1">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -440,7 +440,7 @@ export default function Expedicao() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1.5">
                             <p className="font-mono text-xs font-medium text-foreground">{pedido.numeroPedido}</p>
-                            {(pedido.dadosExtras as { manual?: boolean } | null)?.manual && (
+                            {isEntregaRapida(pedido) && (<span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"><Truck size={9} /> RÁPIDA</span>)} {(pedido.dadosExtras as { manual?: boolean } | null)?.manual && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400">
                                 <FlaskConical size={9} /> TESTE
                               </span>
