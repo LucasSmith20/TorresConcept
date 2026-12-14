@@ -98,7 +98,7 @@ export function useImpressaoEtiquetas(onAtualizado?: () => void) {
 export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado }: { pedidos: Pedido[]; selecionados: number[]; onAtualizado: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [progresso, setProgresso] = useState<{ msg: string; atual?: number; total?: number } | null>(null);
-  const [resumo, setResumo] = useState<Resumo | null>(null);
+  const [resumo, setResumo] = useState<Resumo | null>(null); const [alertasDup, setAlertasDup] = useState<string[]>([]);
   const { impressoes, imprimir, imprimindo, statusErro, refetchStatus } = useImpressaoEtiquetas(onAtualizado);
 
   const buscarMut = trpc.pedidos.buscarParaEtiquetas.useMutation();
@@ -135,7 +135,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
         (msg, atual, total) => setProgresso({ msg, atual, total })
       );
 
-      const total = r.pedidos.length;
+      const total = r.pedidos.length; const alertasDupCalc: string[] = []; const vistosPedido = new Map<string, number>(); const vistosRastreio = new Map<string, number>(); for (const p of r.pedidos) { if (p.numeroPedido) vistosPedido.set(p.numeroPedido, (vistosPedido.get(p.numeroPedido) ?? 0) + 1); if (p.numeroRastreio) vistosRastreio.set(p.numeroRastreio, (vistosRastreio.get(p.numeroRastreio) ?? 0) + 1); } vistosPedido.forEach((n, num) => { if (n > 1) alertasDupCalc.push("Pedido " + num + " repetido " + n + "x neste envio"); }); vistosRastreio.forEach((n, cod) => { if (n > 1) alertasDupCalc.push("Rastreio " + cod + " repetido " + n + "x neste envio"); }); for (const p of r.pedidos) { const existente = pedidos.find((x) => x.numeroPedido === p.numeroPedido); if (existente?.etiquetaUrl) alertasDupCalc.push("Pedido " + p.numeroPedido + " já tinha etiqueta — será substituída"); if (existente && impressoes.has(existente.id)) alertasDupCalc.push("Pedido " + p.numeroPedido + " já foi IMPRESSO — reimpressão exige motivo (admin)"); } setAlertasDup(alertasDupCalc);
       let loteId: number | undefined;
       let salvos = 0;
       let criados = 0;
@@ -192,7 +192,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
   const pct = progresso?.total ? Math.round(((progresso.atual ?? 0) / progresso.total) * 100) : null;
 
   return (
-    <div className="space-y-3">
+    <div id="painel-etiquetas" className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={ocupado} onClick={() => inputRef.current?.click()} className="gap-1.5 bg-gradient-to-b from-[#f6bd5c] to-[#e8a93d] text-[#17150f] border-0 shadow-md hover:shadow-lg hover:brightness-105">
           {progresso ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}Subir etiquetas
@@ -216,7 +216,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
         </div>
       )}
 
-      {resumo && (
+      {alertasDup.length > 0 && (<div className="text-xs bg-red-100 border-2 border-red-500 text-red-900 rounded-lg px-3 py-2"><div className="font-bold">ATENÇÃO — duplicados/risco neste envio:</div><ul className="list-disc pl-4 mt-1">{alertasDup.map((a, i) => (<li key={i}>{a}</li>))}</ul></div>)}{resumo && (
         <div className="bg-white border border-[#e8a93d]/40 rounded-xl p-4 shadow-sm space-y-3 text-sm">
           <div className="flex items-center gap-2 font-semibold"><CheckCircle2 size={16} className="text-emerald-600" />Lote processado</div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
