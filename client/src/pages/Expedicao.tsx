@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import EtiquetasLotePanel, { useImpressaoEtiquetas } from "@/components/EtiquetasLotePanel";
+import ExpedicaoQuadro, { BarraAcaoEtapa, etapaDoPedido, type Etapa } from "@/components/ExpedicaoQuadro";
 
 const STATUS_OPTIONS = [
   { value: "", label: "Todos" },
@@ -106,7 +107,7 @@ const novoPedidoTesteInicial = () => ({
 });
 
 export default function Expedicao() {
-  const [statusFilter, setStatusFilter] = useState(""); const [entregaFilter, setEntregaFilter] = useState<"todos" | "rapida" | "normal">("todos");
+  const [statusFilter, setStatusFilter] = useState(""); const [etapa, setEtapa] = useState<Etapa>("etiqueta"); const [entregaFilter, setEntregaFilter] = useState<"todos" | "rapida" | "normal">("todos");
   const [search, setSearch] = useState("");
   const [viewSku, setViewSku] = useState<string | null>(null);
   const [nfeDialogPedidoId, setNfeDialogPedidoId] = useState<number | null>(null);
@@ -238,9 +239,16 @@ export default function Expedicao() {
     );
   }) ?? [];
 
+  // ─── etapas da expedição (cada aba mostra só o que está pendente naquela etapa) ───
+  const impressosSet = new Set(etq.impressoes.keys());
+  const listaEtapa = (search ? filtered : filtered.filter((p) => etapaDoPedido(p as any, impressosSet) === etapa))
+    .slice()
+    .sort((a, b) => (etapa === "despachados" ? -1 : 1) * (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
+  const hojeISO = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+
   const toggleSelecionarTodos = () => {
-    if (selecionados.length === filtered.length && filtered.length > 0) setSelecionados([]);
-    else setSelecionados(filtered.map((p) => p.id));
+    if (selecionados.length === listaEtapa.length && listaEtapa.length > 0) setSelecionados([]);
+    else setSelecionados(listaEtapa.map((p) => p.id));
   };
 
   const getNextStatus = (current: StatusType): StatusType | null => PROXIMO_STATUS[current] ?? null;
@@ -268,63 +276,28 @@ export default function Expedicao() {
   return (
     <TorresLayout title="Expedição" subtitle="Separação, embalagem e despacho de pedidos">
       <div className="space-y-5">
-        {/* Status Summary */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {STATUS_FLOW.map((s) => {
-            const Icon = STATUS_ICONS[s];
-            return (
-              <button
-                key={s}
-                onClick={() => setStatusFilter(statusFilter === s ? "" : s)}
-                className={cn(
-                  "card-premium p-3 flex flex-col items-center gap-1.5 transition-all",
-                  statusFilter === s ? "border-primary bg-primary/5" : "hover:border-primary/30"
-                )}
-              >
-                <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", `status-${s}`)}>
-                  <Icon size={15} />
-                </div>
-                <p className="text-xl font-serif font-bold text-foreground">{countByStatus(s)}</p>
-                <p className="text-[10px] text-muted-foreground text-center leading-tight">{STATUS_LABELS[s]}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row gap-3"><div className="relative"><select value={entregaFilter} onChange={(e) => setEntregaFilter(e.target.value as "todos" | "rapida" | "normal")} className="appearance-none pl-4 pr-10 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer" title="Filtrar por tipo de entrega"><option value="todos">Todas as entregas ({pedidos?.length ?? 0})</option><option value="rapida">Entrega Rápida ({countRapida})</option><option value="normal">Normal ({countNormal})</option></select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" /></div>
-          <div className="relative flex-1">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Buscar por pedido, rastreio ou cliente..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="appearance-none pl-4 pr-10 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-          </div>
-          <button
-            onClick={() => setShowPedidoTeste(true)}
-            className="flex items-center gap-2 px-4 py-2.5 border border-dashed border-primary/40 text-primary rounded-xl text-sm font-semibold hover:bg-primary/5 transition-all shrink-0"
-            title="Criar um pedido fictício para testar etiqueta e NF-e sem depender do sandbox da Shopee"
-          >
-            <FlaskConical size={15} /> Pedido de Teste
-          </button>
-        </div>
-
-        {/* Painel de prazos (Fase 3) */}<div className="grid md:grid-cols-2 gap-3 mb-3">{[{ titulo: "Entrega Rápida", g: prazoRapida, nf: 11, desp: 12, rapida: true }, { titulo: "Entrega Normal", g: prazoNormal, nf: 15, desp: 16, rapida: false }].map((c) => { const nfAlvo = proximoCorteUtil(c.nf); const despAlvo = proximoCorteUtil(c.desp); const pct = c.g.total > 0 ? Math.round((c.g.despachado / c.g.total) * 100) : 0; return (<div key={c.titulo} className="rounded-2xl border bg-card p-4 shadow-sm"><div className="flex items-center justify-between"><div className="font-bold">{c.titulo}<span className="text-xs font-normal text-muted-foreground"> — hoje: {c.g.total} pedido(s)</span></div><button className="text-xs underline" onClick={() => setEntregaFilter(c.rapida ? "rapida" : "normal")}>ver lista</button></div><div className="mt-2 text-sm space-y-1"><div>NF até {c.nf}:00 — faltam <span className={"font-mono font-bold " + corCountdown(nfAlvo)}>{fmtCountdown(nfAlvo)}</span></div><div>Despacho até {c.desp}:00 — faltam <span className={"font-mono font-bold " + corCountdown(despAlvo)}>{fmtCountdown(despAlvo)}</span></div></div><div className="mt-3 h-2 rounded bg-muted overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: pct + "%" }} /></div><div className="mt-1 text-xs text-muted-foreground">{pct}% despachado</div><div className="mt-2 flex flex-wrap gap-2 text-xs"><span className="rounded bg-muted px-2 py-1">Pendente: {c.g.pendente}</span><span className="rounded bg-muted px-2 py-1">Separado: {c.g.separado}</span><span className="rounded bg-muted px-2 py-1">Embalado: {c.g.embalado}</span><span className="rounded bg-emerald-100 px-2 py-1">Despachado: {c.g.despachado}</span></div><div className="mt-2 text-xs">Pendências: <button className="underline" onClick={() => { setEntregaFilter(c.rapida ? "rapida" : "normal"); setStatusFilter(""); }}>{c.g.semEtiqueta} sem etiqueta</button>{" · "}<button className="underline" onClick={() => { setEntregaFilter(c.rapida ? "rapida" : "normal"); setStatusFilter("etiqueta_impressa"); }}>{c.g.impressosNaoDespachados} impressos não despachados</button></div></div>); })}</div><div className="flex flex-wrap gap-2 mb-3"><Button size="sm" variant="outline" onClick={() => document.getElementById("painel-etiquetas")?.scrollIntoView({ behavior: "smooth" })}>1) Subir etiquetas</Button><Button size="sm" variant="outline" onClick={() => document.getElementById("painel-etiquetas")?.scrollIntoView({ behavior: "smooth" })}>2) Imprimir pendentes (painel abaixo)</Button><Button size="sm" onClick={() => marcarEmLote(hojeSP.filter((p: any) => isEntregaRapida(p) && ["em_separacao", "etiqueta_gerada", "etiqueta_impressa"].includes(p.status)), "separado", "Separado")}>3) Marcar separados (rápida pendente)</Button><Button size="sm" onClick={() => marcarEmLote(hojeSP.filter((p: any) => p.status === "embalado"), "despachado", "Despachado")}>4) Marcar despachados (embalados)</Button></div><EtiquetasLotePanel pedidos={(pedidos ?? []) as any} selecionados={selecionados} onAtualizado={() => refetch()} />{/* Bulk Actions Toolbar */}
+        <ExpedicaoQuadro
+          pedidos={(pedidos ?? []) as any}
+          impressos={impressosSet}
+          entrega={entregaFilter}
+          setEntrega={(e) => { setEntregaFilter(e); setSelecionados([]); }}
+          etapa={etapa}
+          setEtapa={(e) => { setEtapa(e); setSelecionados([]); }}
+          search={search}
+          setSearch={setSearch}
+          onPedidoTeste={() => setShowPedidoTeste(true)}
+        />
+        <EtiquetasLotePanel pedidos={(pedidos ?? []) as any} selecionados={selecionados} onAtualizado={() => refetch()} />
+        <BarraAcaoEtapa
+          etapa={search ? "etiqueta" : etapa}
+          lista={(search ? [] : listaEtapa) as any}
+          selecionados={selecionados}
+          imprimindo={etq.imprimindo}
+          onImprimir={(ids) => { etq.imprimir(ids); setSelecionados([]); }}
+          onSubirEtiquetas={() => window.dispatchEvent(new Event("etiquetas:abrir-upload"))}
+          onAtualizado={() => { refetch(); setSelecionados([]); }}
+        />
+        {/* Bulk Actions Toolbar */}
         {selecionados.length > 0 && (
           <div className="card-premium p-3 flex flex-wrap items-center gap-3 bg-primary/5 border-primary/20">
             <span className="text-sm font-semibold text-foreground px-1">
@@ -412,7 +385,7 @@ export default function Expedicao() {
                   <th className="px-4 py-3 w-8">
                     <input
                       type="checkbox"
-                      checked={filtered.length > 0 && selecionados.length === filtered.length}
+                      checked={listaEtapa.length > 0 && selecionados.length === listaEtapa.length}
                       onChange={toggleSelecionarTodos}
                       className="rounded border-border cursor-pointer"
                     />
@@ -426,14 +399,14 @@ export default function Expedicao() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filtered.length === 0 ? (
+                {listaEtapa.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="text-center py-12 text-muted-foreground text-sm">
                       {pedidos?.length === 0 ? "Nenhum pedido importado ainda. Gere etiquetas para importar pedidos." : "Nenhum pedido encontrado com os filtros aplicados."}
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((pedido) => {
+                  listaEtapa.map((pedido) => {
                     const currentStatus = pedido.status as StatusType;
                     const nextStatus = getNextStatus(currentStatus);
                     const hasProduto = !!findProdutoBySku(pedido.skuPrincipal);
@@ -472,6 +445,14 @@ export default function Expedicao() {
                         <td className="px-4 py-3 hidden lg:table-cell">
                           <p className="text-xs text-muted-foreground">
                             {new Date(pedido.createdAt).toLocaleDateString("pt-BR")}
+                            {(() => {
+                              const dia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(pedido.createdAt));
+                              const dias = Math.round((Date.parse(hojeISO) - Date.parse(dia)) / 86400000);
+                              const pendente = !["despachado", "cancelado", "nao_pago"].includes(pedido.status);
+                              return pendente && dias >= 1 ? (
+                                <span className={cn("ml-1.5 inline-block px-1.5 py-0.5 rounded-full text-[9px] font-bold", dias >= 2 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700")}>há {dias}d</span>
+                              ) : null;
+                            })()}
                           </p>
                         </td>
                         <td className="px-4 py-3">
@@ -554,9 +535,9 @@ export default function Expedicao() {
               </tbody>
             </table>
           </div>
-          {filtered.length > 0 && (
+          {listaEtapa.length > 0 && (
             <div className="px-4 py-3 border-t border-border bg-muted/30 text-xs text-muted-foreground">
-              {filtered.length} pedido(s) exibido(s)
+              {listaEtapa.length} pedido(s) exibido(s)
             </div>
           )}
         </div>
