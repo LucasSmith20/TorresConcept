@@ -17,7 +17,7 @@ import {
   createFornecedor,
   createIntegracao,
   createLocalUser,
-  createLoteEtiqueta,
+  createLoteEtiqueta, criarLoteEtiquetas, buscarPedidoPorNumeroOuRastreio, anexarEtiquetaAoPedido,
   createPagamentoFuncionario,
   createPedido,
   createPedidoManual,
@@ -316,7 +316,7 @@ const estoqueRouter = router({
 });
 
 // ─── PEDIDOS ROUTER ───────────────────────────────────────────────────────────
-const pedidosRouter = router({
+const pedidosRouter = router({ anexarEtiquetaLote: protectedProcedure.input(z.object({ arquivos: z.array(z.object({ nomeArquivo: z.string().min(1), base64: z.string().min(1), mime: z.string().default("application/pdf") })).min(1).max(100), pedidoIdsSelecionados: z.array(z.number()).optional() })).mutation(async ({ input, ctx }) => { const pendentes: { pedidoId: number; numeroPedido: string; url: string; nomeArquivo: string }[] = []; const naoVinculados: string[] = []; for (let i = 0; i < input.arquivos.length; i++) { const arq = input.arquivos[i]; const buffer = Buffer.from(arq.base64, "base64"); if (buffer.length > 15 * 1024 * 1024) { naoVinculados.push(arq.nomeArquivo); continue; } const nomeSeguro = arq.nomeArquivo.replace(/[^a-zA-Z0-9._-]/g, "_"); const { url } = await storagePut(`etiquetas/${Date.now()}-${i}-${nomeSeguro}`, buffer, arq.mime || "application/pdf"); const tokens = arq.nomeArquivo.match(/\d{4,}/g) ?? []; let pedido: any = null; for (const token of tokens) { pedido = await buscarPedidoPorNumeroOuRastreio(token); if (pedido) break; } if (!pedido && input.pedidoIdsSelecionados && input.pedidoIdsSelecionados.length === input.arquivos.length) { pedido = await getPedidoById(input.pedidoIdsSelecionados[i]); } if (pedido) { pendentes.push({ pedidoId: pedido.id, numeroPedido: pedido.numeroPedido, url, nomeArquivo: arq.nomeArquivo }); } else { naoVinculados.push(arq.nomeArquivo); } } const lote = await criarLoteEtiquetas({ nomeArquivoExcel: input.arquivos[0]?.nomeArquivo ?? null, arquivos: pendentes, totalPedidos: input.arquivos.length, pedidosProcessados: pendentes.length, pedidosIgnorados: naoVinculados.length, status: "concluido", usuarioId: ctx.user.id }); for (const p of pendentes) { await anexarEtiquetaAoPedido(p.pedidoId, p.url, p.nomeArquivo, lote.id); } return { loteId: lote.id, vinculados: pendentes, naoVinculados, total: input.arquivos.length }; }), = router({
   list: protectedProcedure
     .input(z.object({ status: z.string().optional(), search: z.string().optional() }).optional())
     .query(async ({ input }) => {
