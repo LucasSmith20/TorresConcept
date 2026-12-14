@@ -141,7 +141,7 @@ export default function Api() {
   };
 
   return (
-    <TorresLayout title="API" subtitle="Chaves de acesso, documentação e logs de requisições">
+    <TorresLayout filtroLoja="compartilhado" title="API" subtitle="Chaves de acesso, documentação e logs de requisições">
       <div className="space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">
