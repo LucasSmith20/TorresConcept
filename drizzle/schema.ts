@@ -216,6 +216,18 @@ export const lotesEtiquetas = pgTable("lotes_etiquetas", {
 export type LoteEtiqueta = typeof lotesEtiquetas.$inferSelect;
 export type InsertLoteEtiqueta = typeof lotesEtiquetas.$inferInsert;
 
+// ─── IMPRESSÃO DE ETIQUETAS (trava: cada etiqueta sai 1 vez; reimpressão só admin) ───
+export const etiquetaImpressoes = pgTable("etiqueta_impressoes", {
+  pedidoId: integer("pedidoId").primaryKey(),
+  impressaEm: timestamp("impressaEm").defaultNow().notNull(),
+  usuarioId: integer("usuarioId"),
+  vezes: integer("vezes").default(1).notNull(),
+  ultimaImpressaoEm: timestamp("ultimaImpressaoEm").defaultNow().notNull(),
+  ultimoMotivo: text("ultimoMotivo"),
+});
+
+export type EtiquetaImpressao = typeof etiquetaImpressoes.$inferSelect;
+
 // ─── RECOMPRAS ────────────────────────────────────────────────────────────────
 export const recompras = pgTable("recompras", {
   id: serial("id").primaryKey(),
