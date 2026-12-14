@@ -128,7 +128,7 @@ export default function Pagamentos() {
   const totalPendente = pagamentos?.filter(p => p.status === "pendente").reduce((s, p) => s + Number(p.totalLiquido), 0) ?? 0;
 
   return (
-    <TorresLayout title="Pagamentos" subtitle="Controle de salários, vales e adiantamentos">
+    <TorresLayout filtroLoja="compartilhado" title="Pagamentos" subtitle="Controle de salários, vales e adiantamentos">
       <div className="space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">
