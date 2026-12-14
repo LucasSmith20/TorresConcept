@@ -16,6 +16,7 @@ import jsQR from "jsqr";
 import QRCode from "qrcode";
 import * as bwipjs from "bwip-js/browser";
 import { PDFDocument } from "pdf-lib";
+import { createWorker, type Worker as OcrWorker } from "tesseract.js";
 import { SKU_MAP, SKUS_PRE_EMBALADOS, QR_AVALIACAO_SHOPEE } from "./skuMapEtiquetas";
 
 // ───────────────────────────── tipos ─────────────────────────────
@@ -35,6 +36,8 @@ export interface EtiquetaOficial {
   sequencia: number;
   rastreio: string; // normalizado
   canvas: HTMLCanvasElement; // tamanho nativo do ZPL
+  pedidoLido?: string; // nº do pedido lido (OCR) no bloco DESTINATÁRIO
+  nomeLido?: string; // nome do destinatário lido (OCR)
 }
 export interface PedidoComEtiqueta {
   numeroPedido: string;
@@ -48,17 +51,17 @@ export interface ResultadoLote {
   pedidos: PedidoComEtiqueta[];
   etiquetasLidas: number;
   arquivosZpl: string[];
-  /** etiquetas oficiais cujo rastreio não achou pedido (nem na planilha, nem no sistema) */
-  sobras: { arquivo: string; sequencia: number; rastreio: string }[];
-  /** etiquetas em que o QR não pôde ser lido */
+  /** etiquetas que não acharam pedido (nem pelo nº do pedido, nem pelo rastreio) */
+  sobras: { arquivo: string; sequencia: number; rastreio: string; pedidoLido: string }[];
+  /** etiquetas em que nem o QR nem o nº do pedido puderam ser lidos */
   semRastreio: { arquivo: string; sequencia: number }[];
+  /** quantos pedidos foram achados pelo nº do pedido impresso na etiqueta */
+  vinculadosPorNumero: number;
   /** pedidos da planilha (status A Enviar) que ficaram sem etiqueta oficial */
   pedidosSemEtiqueta: string[];
   skusSemMapa: string[];
 }
-export type BuscarNoSistema = (
-  rastreios: string[]
-) => Promise<PedidoPlanilha[]>;
+export type BuscarNoSistema = (q: { rastreios?: string[]; numeros?: string[] }) => Promise<PedidoPlanilha[]>;
 export type Progresso = (msg: string, atual?: number, total?: number) => void;
 
 // ───────────────────────────── utilitários ─────────────────────────────
@@ -271,8 +274,83 @@ export async function extrairEtiquetasOficiais(arquivos: { nome: string; conteud
   }
   return saida;
 }
+// ───────────────────────────── 3. leitura do nº do pedido e do nome (OCR) ─────────────────────────────
+// A etiqueta da Shopee traz o nº do pedido e o nome do destinatário só como imagem
+// (os QR codes têm apenas o rastreio). Lemos o bloco DESTINATÁRIO com OCR.
+let ocr: Promise<OcrWorker> | null = null;
+function ocrWorker() {
+  if (!ocr) {
+    ocr = (async () => {
+      const w = await createWorker("por");
+      await w.setParameters({ tessedit_pageseg_mode: "6" as never });
+      return w;
+    })();
+  }
+  return ocr;
+}
+async function encerrarOcr() {
+  if (ocr) {
+    const w = await ocr.catch(() => null);
+    ocr = null;
+    await w?.terminate().catch(() => undefined);
+  }
+}
 
-// ───────────────────────────── 3. etiqueta Torres (layout do App.py) ─────────────────────────────
+/** Lê "Nome do destinatário" e "Pedido: XXXXXXXX" do topo da etiqueta Shopee. */
+export async function lerDestinatario(etq: HTMLCanvasElement): Promise<{ pedido: string; nome: string }> {
+  const fx = etq.width / W;
+  const fy = etq.height / H;
+  // bloco DESTINATÁRIO: x 20–570, y 70–285 (em 800x1200)
+  const sx = 20 * fx, sy = 70 * fy, sw = 550 * fx, sh = 215 * fy;
+  const { c, ctx } = novoCanvas(Math.round(sw * 2), Math.round(sh * 2));
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(etq, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const w = await ocrWorker();
+  const { data } = await w.recognize(c);
+  const texto = data.text ?? "";
+  // pega o resto da linha "Pedido:" (o OCR às vezes põe espaço no meio) e corrige a parte da data (só dígitos)
+  const m = texto.match(/Pedido\s*[:;.,]?\s*([^\n]{10,30})/i);
+  let pedido = m ? normalizarPedido(m[1]) : "";
+  if (pedido.length >= 6) {
+    const digitos: Record<string, string> = { O: "0", D: "0", Q: "0", I: "1", L: "1", T: "1", Z: "2", S: "5", B: "8", G: "6" };
+    pedido = pedido.slice(0, 6).replace(/[A-Z]/g, (ch) => digitos[ch] ?? ch) + pedido.slice(6);
+  }
+  const linhas = texto.split(/\n/).map((l) => l.trim()).filter(Boolean);
+  const linhaNome = linhas.find((l) => /[A-Za-zÀ-ú]{2,}/.test(l) && !/destinat|pedido|bairro|cep/i.test(l)) ?? "";
+  const nome = linhaNome.replace(/[^A-Za-zÀ-ú' .-]/g, " ").replace(/\s+/g, " ").trim();
+  return { pedido, nome: nome.length >= 3 ? nomeFormatado(nome) : "" };
+}
+
+function distancia(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+/** Acha o nº do pedido entre os conhecidos: exato, ou com até 2 caracteres trocados (erro de leitura) e sem empate. */
+function resolverNumero(lido: string, conhecidos: string[]): string {
+  if (!lido) return "";
+  if (conhecidos.includes(lido)) return lido;
+  let melhor = "";
+  let melhorD = 3;
+  let empate = false;
+  for (const k of conhecidos) {
+    if (Math.abs(k.length - lido.length) > 2) continue;
+    const dd = distancia(lido, k);
+    if (dd < melhorD) {
+      melhor = k;
+      melhorD = dd;
+      empate = false;
+    } else if (dd === melhorD) empate = true;
+  }
+  if (melhorD <= 2 && !empate) return melhor;
+  // formato do nº Shopee (AAMMDD + 8 caracteres): manda para o sistema conferir
+  return /^\d{6}[A-Z0-9]{8}$/.test(lido) ? lido : "";
+}
+
+// ───────────────────────────── 4. etiqueta Torres (layout do App.py) ─────────────────────────────
 let recursos: Promise<{ logoTorres: HTMLImageElement | null; logoShopee: HTMLImageElement | null; qr: HTMLCanvasElement }> | null = null;
 function carregarImagem(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -366,52 +444,131 @@ function quebrarPorCaracteres(t: string, largura: number): string[] {
   }
   return out;
 }
-/** Dica em até 3 linhas: reduz a fonte de 18 até 13; se ainda não couber, corta com "..." (igual App.py) */
-function dicaEmTresLinhas(ctx: CanvasRenderingContext2D, dica: string, maxW: number): { linhas: string[]; fonte: string } {
-  const t = dica.replace(/\n/g, " ").replace(/\s+/g, " ").trim();
-  for (let s = 18; s >= 13; s--) {
+/** Texto em até N linhas: reduz a fonte de `inicio` até `min`; se ainda não couber, corta com "..." (igual App.py) */
+function caberEmLinhas(ctx: CanvasRenderingContext2D, t0: string, maxW: number, maxLinhas = 3, inicio = 18, min = 13): { linhas: string[]; tamanho: number } {
+  const t = t0.replace(/\n/g, " ").replace(/\s+/g, " ").trim();
+  for (let s = inicio; s >= min; s--) {
     ctx.font = `${s}px ${ARIAL}`;
     const ls = quebrarPorLargura(ctx, t, maxW);
-    if (ls.length <= 3) return { linhas: ls, fonte: ctx.font };
+    if (ls.length <= maxLinhas) return { linhas: ls, tamanho: s };
   }
-  ctx.font = `13px ${ARIAL}`;
-  const ls = quebrarPorLargura(ctx, t, maxW).slice(0, 3);
-  let ultima = ls[2];
+  ctx.font = `${min}px ${ARIAL}`;
+  const ls = quebrarPorLargura(ctx, t, maxW).slice(0, maxLinhas);
+  let ultima = ls[maxLinhas - 1];
   while (ctx.measureText(ultima + "...").width > maxW && ultima.length > 5) ultima = ultima.slice(0, -1).trimEnd();
-  ls[2] = ultima + "...";
-  return { linhas: ls, fonte: ctx.font };
+  ls[maxLinhas - 1] = ultima + "...";
+  return { linhas: ls, tamanho: min };
 }
 
-export async function desenharEtiquetaTorres(clienteNome: string, skuBruto: string, qtdBruta: number): Promise<HTMLCanvasElement> {
+export interface ItemEtiqueta {
+  sku: string;
+  quantidade: number;
+}
+const DICA_PADRAO = "Obrigado pela sua compra! Seu pedido foi separado com carinho pela nossa equipe.";
+function dadosSku(sku: string): { produto: string; dica: string; mapeado: boolean } {
+  const m = SKU_MAP[sku];
+  return m ? { produto: m[0], dica: m[1], mapeado: true } : { produto: `Produto não mapeado\nSKU: ${sku}`, dica: DICA_PADRAO, mapeado: false };
+}
+
+function desenharLampada(ctx: CanvasRenderingContext2D, dy: number) {
+  const bronze = "rgb(120,80,35)";
+  ctx.strokeStyle = bronze;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(101, dy + 55, 21, 21, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  linha(ctx, 101, dy + 76, 101, dy + 95, 3, bronze);
+  linha(ctx, 90, dy + 95, 113, dy + 95, 3, bronze);
+  linha(ctx, 94, dy + 102, 109, dy + 102, 2, bronze);
+}
+
+/** Box de avaliação com até 3 linhas (estrela, balão, check), cada uma com 60 px de altura. */
+function desenharAvaliacao(ctx: CanvasRenderingContext2D, ay: number, linhasCabem: number) {
+  const n = Math.max(0, Math.min(3, linhasCabem));
+  if (n === 0) return;
+  caixa(ctx, 50, ay, 750, ay + n * 60 + 10, 10);
+  const tx = 170;
+  const blocos: [string, string, (y: number) => void][] = [
+    ["Gostou do produto?", "Avalie com 5 estrelas e ajude nossa marca a crescer!", (y) => texto(ctx, "☆", 95, y + 13, `44px ${ARIAL}`)],
+    ["Dúvidas ou problemas?", "Fale com a gente no chat antes de avaliar.", (y) => {
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(95, y + 10, 22, 14, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      linha(ctx, 85, y + 21, 75, y + 35);
+      linha(ctx, 75, y + 35, 93, y + 25);
+    }],
+    ["Sua opinião faz diferença!", "Seu feedback é muito importante para nós.", (y) => {
+      caixa(ctx, 75, y - 7, 115, y + 33, 6);
+      linha(ctx, 85, y + 13, 93, y + 22, 3);
+      linha(ctx, 93, y + 22, 108, y + 3, 3);
+    }],
+  ];
+  blocos.slice(0, n).forEach(([titulo, sub, icone], i) => {
+    const y = ay + 25 + i * 60;
+    icone(y);
+    texto(ctx, titulo, tx, y, `bold 22px ${ARIAL}`, "left");
+    texto(ctx, sub, tx, y + 28, `17px ${ARIAL}`, "left");
+  });
+}
+
+/**
+ * Etiqueta personalizada Torres — 1 por pedido.
+ *  - 1 produto (mesmo SKU, qualquer quantidade): layout do App.py, com código de barras do SKU.
+ *  - 2+ produtos: lista os itens; se as dicas forem iguais, mostra 1 dica; se forem diferentes, 1 dica por produto (até 3).
+ */
+export async function desenharEtiquetaTorres(clienteNome: string, itensBrutos: ItemEtiqueta[]): Promise<HTMLCanvasElement> {
   const r = await carregarRecursos();
   const { c, ctx } = novoCanvas(W, H);
-  const sku = limparSku(skuBruto);
-  const qtd = Math.max(1, Number(qtdBruta) || 1);
-  const [produto, dica] = SKU_MAP[sku] ?? [`Produto não mapeado\nSKU: ${sku}`, "Obrigado pela sua compra! Seu pedido foi separado com carinho pela nossa equipe."];
   const nome = primeiroNome(clienteNome);
 
-  // topo: logos
+  // junta linhas repetidas do mesmo SKU
+  const itens: ItemEtiqueta[] = [];
+  for (const it of itensBrutos) {
+    const sku = limparSku(it.sku);
+    const q = Math.max(1, Number(it.quantidade) || 1);
+    const ja = itens.find((x) => x.sku === sku);
+    if (ja) ja.quantidade += q;
+    else itens.push({ sku, quantidade: q });
+  }
+  if (itens.length === 0) itens.push({ sku: "", quantidade: 1 });
+  const multi = itens.length > 1;
+  const qtdTotal = itens.reduce((s, i) => s + i.quantidade, 0);
+
+  // topo: logos + saudação (igual App.py)
   colarCentro(ctx, r.logoTorres, 190, 22, 265, 160);
   colarCentro(ctx, r.logoShopee, 610, 22, 265, 160);
   linha(ctx, 400, 30, 400, 170);
-
-  // saudação
   const script = document.fonts.check("700 44px Corinthia") ? `700 44px Corinthia` : `italic 36px Georgia, serif`;
   multilinha(ctx, [`Olá, ${nome}!`, "Chegou tudo certinho?"], W / 2, 225, script, 46);
   linha(ctx, 65, 320, 735, 320);
 
-  // produto + código de barras do SKU
-  const titulo = (qtd > 1 ? `${qtd} ${produto}` : produto).replace(/\n/g, " ");
-  ctx.font = ajustarFonte(ctx, titulo, "bold", 30, 700);
-  texto(ctx, titulo, W / 2, 370, ctx.font);
-  try {
-    const bc = document.createElement("canvas");
-    bwipjs.toCanvas(bc, { bcid: "code128", text: sku || "SEM-CODIGO", scale: 2, height: 12, includetext: false });
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(bc, (W - 420) / 2, 415, 420, 86);
-    ctx.imageSmoothingEnabled = true;
-  } catch {
-    /* SKU com caractere inválido para code128: segue sem código */
+  // bloco do produto
+  if (!multi) {
+    const { produto } = dadosSku(itens[0].sku);
+    const titulo = (itens[0].quantidade > 1 ? `${itens[0].quantidade} ${produto}` : produto).replace(/\n/g, " ");
+    ctx.font = ajustarFonte(ctx, titulo, "bold", 30, 700);
+    texto(ctx, titulo, W / 2, 370, ctx.font);
+    try {
+      const bc = document.createElement("canvas");
+      bwipjs.toCanvas(bc, { bcid: "code128", text: itens[0].sku || "SEM-CODIGO", scale: 2, height: 12, includetext: false });
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(bc, (W - 420) / 2, 415, 420, 86);
+      ctx.imageSmoothingEnabled = true;
+    } catch {
+      /* SKU com caractere inválido para code128: segue sem código */
+    }
+  } else {
+    const mostrar = itens.length > 4 ? itens.slice(0, 3) : itens;
+    const nLinhas = mostrar.length + (itens.length > 4 ? 1 : 0);
+    const yTitulo = 422 - (45 + (nLinhas - 1) * 34) / 2; // centraliza o bloco entre as linhas 320 e 525
+    texto(ctx, `Seu pedido · ${itens.length} produtos`, W / 2, yTitulo, `bold 26px ${ARIAL}`);
+    mostrar.forEach((it, i) => {
+      const t = `${it.quantidade}x  ${dadosSku(it.sku).produto.replace(/\n/g, " ")}`;
+      texto(ctx, t, W / 2, yTitulo + 45 + i * 34, ajustarFonte(ctx, t, "bold", 22, 700, 14));
+    });
+    if (itens.length > 4) texto(ctx, `+ ${itens.length - 3} outros produtos`, W / 2, yTitulo + 45 + 3 * 34, `italic 18px ${ARIAL}`);
   }
   linha(ctx, 65, 525, 735, 525);
 
@@ -422,49 +579,45 @@ export async function desenharEtiquetaTorres(clienteNome: string, skuBruto: stri
   linha(ctx, 610, by + 10, 610, by + 98, 1);
   texto(ctx, "Cliente", 130, by + 28, `21px ${ARIAL}`);
   texto(ctx, nome.length <= 12 ? nome : nome.slice(0, 12) + "...", 130, by + 72, `bold 22px ${ARIAL}`);
-  texto(ctx, "Produto", 410, by + 24, `21px ${ARIAL}`);
-  multilinha(ctx, quebrarPorCaracteres(produto, 33).slice(0, 2), 410, by + 70, `bold 18px ${ARIAL}`, 21);
+  texto(ctx, multi ? "Produtos" : "Produto", 410, by + 24, `21px ${ARIAL}`);
+  if (multi) texto(ctx, `${itens.length} produtos diferentes`, 410, by + 70, `bold 18px ${ARIAL}`);
+  else multilinha(ctx, quebrarPorCaracteres(dadosSku(itens[0].sku).produto, 33).slice(0, 2), 410, by + 70, `bold 18px ${ARIAL}`, 21);
   texto(ctx, "Quantidade", 680, by + 28, `21px ${ARIAL}`);
-  texto(ctx, String(qtd), 680, by + 72, `bold 22px ${ARIAL}`);
+  texto(ctx, String(multi ? qtdTotal : itens[0].quantidade), 680, by + 72, `bold 22px ${ARIAL}`);
 
-  // box dica
+  // dicas: iguais → 1 dica; diferentes → 1 por produto (até 3)
+  const dicas: { produto: string; dica: string }[] = [];
+  for (const it of itens) {
+    const d = dadosSku(it.sku);
+    if (!dicas.some((x) => x.dica === d.dica)) dicas.push({ produto: d.produto.split("\n")[0], dica: d.dica });
+  }
   const dy = 675;
-  caixa(ctx, 50, dy, 750, dy + 125, 10);
-  const bronze = "rgb(120,80,35)";
-  ctx.strokeStyle = bronze;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.ellipse(101, dy + 55, 21, 21, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  linha(ctx, 101, dy + 76, 101, dy + 95, 3, bronze);
-  linha(ctx, 90, dy + 95, 113, dy + 95, 3, bronze);
-  linha(ctx, 94, dy + 102, 109, dy + 102, 2, bronze);
-  texto(ctx, "Dica para melhores resultados:", 435, dy + 26, `bold 27px ${ARIAL}`);
-  const d = dicaEmTresLinhas(ctx, dica, 560);
-  const tam = parseInt(d.fonte, 10) || 16;
-  multilinha(ctx, d.linhas, 435, dy + 80, d.fonte, tam + 5);
+  let fimDicas: number;
+  if (dicas.length === 1) {
+    caixa(ctx, 50, dy, 750, dy + 125, 10);
+    desenharLampada(ctx, dy);
+    texto(ctx, "Dica para melhores resultados:", 435, dy + 26, `bold 27px ${ARIAL}`);
+    const d = caberEmLinhas(ctx, dicas[0].dica, 560, 3, 18, 13);
+    multilinha(ctx, d.linhas, 435, dy + 80, `${d.tamanho}px ${ARIAL}`, d.tamanho + 5);
+    fimDicas = dy + 125;
+  } else {
+    const lista = dicas.slice(0, 3);
+    const alturaBox = 44 + lista.length * 80;
+    caixa(ctx, 50, dy, 750, dy + alturaBox, 10);
+    desenharLampada(ctx, dy - 8);
+    texto(ctx, "Dicas para melhores resultados:", 435, dy + 24, `bold 25px ${ARIAL}`);
+    lista.forEach((d, i) => {
+      const y = dy + 50 + i * 80;
+      texto(ctx, d.produto, 435, y + 6, ajustarFonte(ctx, d.produto, "bold", 16, 560, 12));
+      const t = caberEmLinhas(ctx, d.dica, 560, 3, 15, 12);
+      t.linhas.forEach((l, k) => texto(ctx, l, 435, y + 26 + k * (t.tamanho + 3), `${t.tamanho}px ${ARIAL}`));
+    });
+    fimDicas = dy + alturaBox;
+  }
 
-  // box avaliação
-  const ay = 820;
-  caixa(ctx, 50, ay, 750, ay + 190, 10);
-  const tx = 170;
-  texto(ctx, "☆", 95, ay + 38, `44px ${ARIAL}`);
-  texto(ctx, "Gostou do produto?", tx, ay + 25, `bold 22px ${ARIAL}`, "left");
-  texto(ctx, "Avalie com 5 estrelas e ajude nossa marca a crescer!", tx, ay + 53, `17px ${ARIAL}`, "left");
-  ctx.strokeStyle = "#000";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(95, ay + 95, 22, 14, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  linha(ctx, 85, ay + 106, 75, ay + 120);
-  linha(ctx, 75, ay + 120, 93, ay + 110);
-  texto(ctx, "Dúvidas ou problemas?", tx, ay + 85, `bold 22px ${ARIAL}`, "left");
-  texto(ctx, "Fale com a gente no chat antes de avaliar.", tx, ay + 113, `17px ${ARIAL}`, "left");
-  caixa(ctx, 75, ay + 133, 115, ay + 173, 6);
-  linha(ctx, 85, ay + 153, 93, ay + 162, 3);
-  linha(ctx, 93, ay + 162, 108, ay + 143, 3);
-  texto(ctx, "Sua opinião faz diferença!", tx, ay + 140, `bold 22px ${ARIAL}`, "left");
-  texto(ctx, "Seu feedback é muito importante para nós.", tx, ay + 168, `17px ${ARIAL}`, "left");
+  // avaliação: usa o espaço que sobrou até o QR (3 linhas no layout normal)
+  const ay = fimDicas + 20;
+  desenharAvaliacao(ctx, ay, Math.floor((1015 - ay - 10) / 60));
 
   // QR de avaliação
   const qy = 1035;
@@ -482,28 +635,27 @@ export async function desenharEtiquetaTorres(clienteNome: string, skuBruto: stri
   return c;
 }
 
-/** Item pré-embalado: não gera Torres; marca a etiqueta oficial com faixa no rodapé (igual App.py) */
+/** Item pré-embalado: não entra na Torres; marca a etiqueta oficial com faixa no rodapé (igual App.py) */
 function marcarPreEmbalado(oficial: HTMLCanvasElement, itens: { sku: string; quantidade: number }[]): HTMLCanvasElement {
   const { c, ctx } = novoCanvas(oficial.width, oficial.height);
   ctx.drawImage(oficial, 0, 0);
   ctx.save();
   ctx.scale(oficial.width / W, oficial.height / H);
-  for (const it of itens.slice(0, 1)) {
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(35, 1080, W - 70, 115);
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 4;
-    ctx.strokeRect(35, 1080, W - 70, 115);
-    texto(ctx, "ITEM PRÉ-EMBALADO", W / 2, 1105, `bold 34px ${ARIAL}`);
-    const t = `${SKUS_PRE_EMBALADOS[it.sku] ?? it.sku}  |  QTD: ${it.quantidade}`;
-    texto(ctx, t, W / 2, 1148, ajustarFonte(ctx, t, "bold", 40, W - 100, 24));
-    texto(ctx, `SKU: ${it.sku}`, W / 2, 1180, `18px ${ARIAL}`);
-  }
+  const it = itens[0];
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(35, 1080, W - 70, 115);
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(35, 1080, W - 70, 115);
+  texto(ctx, "ITEM PRÉ-EMBALADO", W / 2, 1105, `bold 34px ${ARIAL}`);
+  const t = `${SKUS_PRE_EMBALADOS[it.sku] ?? it.sku}  |  QTD: ${it.quantidade}`;
+  texto(ctx, t, W / 2, 1148, ajustarFonte(ctx, t, "bold", 40, W - 100, 24));
+  texto(ctx, `SKU: ${it.sku}`, W / 2, 1180, `18px ${ARIAL}`);
   ctx.restore();
   return c;
 }
 
-// ───────────────────────────── 4. PDF por pedido ─────────────────────────────
+// ───────────────────────────── 5. PDF por pedido ─────────────────────────────
 const PAGINA = [283.46, 425.2] as const; // 100 x 150 mm em pontos
 async function montarPdf(canvases: HTMLCanvasElement[]): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -518,14 +670,21 @@ async function montarPdf(canvases: HTMLCanvasElement[]): Promise<Uint8Array> {
   return pdf.save();
 }
 
-// ───────────────────────────── 5. orquestração ─────────────────────────────
+// ───────────────────────────── 6. orquestração ─────────────────────────────
 function casaRastreio(a: string, b: string) {
   return !!a && !!b && (a === b || a.startsWith(b) || b.startsWith(a));
 }
 
+/**
+ * @param arquivosZpl        ZIPs/TXT de Meus Relatórios
+ * @param planilha           opcional — planilha exportada (traz nome e SKUs); sem ela, usa o que está no sistema
+ * @param numerosConhecidos  nºs dos pedidos que já estão no sistema (para corrigir erro de leitura do OCR)
+ * @param buscarNoSistema    busca pedidos no sistema por nº do pedido ou por rastreio
+ */
 export async function processarLoteEtiquetas(
   arquivosZpl: File[],
   planilha: File | null,
+  numerosConhecidos: string[],
   buscarNoSistema: BuscarNoSistema,
   progresso?: Progresso
 ): Promise<ResultadoLote> {
@@ -537,15 +696,53 @@ export async function processarLoteEtiquetas(
   const oficiais = await extrairEtiquetasOficiais(textos, progresso);
   if (oficiais.length === 0) throw new Error("Os arquivos não têm etiquetas Shopee no formato ZPL (~DG/Z64). Confira se a impressora térmica está ligada nas Configurações de Envio da Shopee.");
 
-  // índice de pedidos por rastreio: planilha primeiro, depois o que já está no sistema
-  const pedidosPorRastreio: PedidoPlanilha[] = doPlanilha.filter((p) => p.numeroRastreio);
-  const achar = (rastreio: string) => pedidosPorRastreio.find((p) => casaRastreio(p.numeroRastreio, rastreio));
-  const faltando = oficiais.filter((e) => e.rastreio && !achar(e.rastreio)).map((e) => e.rastreio);
-  if (faltando.length > 0) {
-    progresso?.("Procurando no sistema os pedidos que não estão na planilha");
-    for (let i = 0; i < faltando.length; i += 200) pedidosPorRastreio.push(...(await buscarNoSistema(faltando.slice(i, i + 200))));
+  // 1) lê nº do pedido + nome de cada etiqueta
+  try {
+    for (let i = 0; i < oficiais.length; i++) {
+      progresso?.("Lendo nº do pedido e nome do cliente nas etiquetas", i + 1, oficiais.length);
+      const lido = await lerDestinatario(oficiais[i].canvas).catch(() => ({ pedido: "", nome: "" }));
+      oficiais[i].pedidoLido = lido.pedido;
+      oficiais[i].nomeLido = lido.nome;
+    }
+  } finally {
+    await encerrarOcr();
   }
 
+  // 2) resolve o pedido de cada etiqueta: nº do pedido (planilha + sistema) → rastreio (planilha + sistema)
+  const conhecidos = Array.from(new Set([...doPlanilha.map((p) => p.numeroPedido), ...numerosConhecidos.map(normalizarPedido)]));
+  const numeroDe = new Map<EtiquetaOficial, string>();
+  let vinculadosPorNumero = 0;
+  for (const e of oficiais) {
+    const n = resolverNumero(e.pedidoLido ?? "", conhecidos);
+    if (n) {
+      numeroDe.set(e, n);
+      vinculadosPorNumero++;
+    } else if (e.rastreio) {
+      const p = doPlanilha.find((x) => casaRastreio(x.numeroRastreio, e.rastreio));
+      if (p) numeroDe.set(e, p.numeroPedido);
+    }
+  }
+
+  // 3) dados dos pedidos que não vieram na planilha: busca no sistema (por nº e, se preciso, por rastreio)
+  const porNumero = new Map<string, PedidoPlanilha>(doPlanilha.map((p) => [p.numeroPedido, p]));
+  const doSistema = new Map<string, PedidoPlanilha>();
+  const numerosFaltando = Array.from(new Set(Array.from(numeroDe.values()))).filter((n) => !porNumero.has(n));
+  if (numerosFaltando.length) progresso?.("Buscando os pedidos no sistema");
+  for (let i = 0; i < numerosFaltando.length; i += 200) {
+    for (const p of await buscarNoSistema({ numeros: numerosFaltando.slice(i, i + 200) })) doSistema.set(p.numeroPedido, p);
+  }
+  const rastreiosFaltando = oficiais.filter((e) => !numeroDe.has(e) && e.rastreio).map((e) => e.rastreio);
+  for (let i = 0; i < rastreiosFaltando.length; i += 200) {
+    const achados = await buscarNoSistema({ rastreios: rastreiosFaltando.slice(i, i + 200) });
+    for (const p of achados) doSistema.set(p.numeroPedido, p);
+    for (const e of oficiais) {
+      if (numeroDe.has(e) || !e.rastreio) continue;
+      const p = achados.find((x) => casaRastreio(x.numeroRastreio, e.rastreio));
+      if (p) numeroDe.set(e, p.numeroPedido);
+    }
+  }
+
+  // 4) gera Torres + PDF por pedido
   const usados = new Set<string>();
   const pedidos: PedidoComEtiqueta[] = [];
   const sobras: ResultadoLote["sobras"] = [];
@@ -555,39 +752,45 @@ export async function processarLoteEtiquetas(
   for (let i = 0; i < oficiais.length; i++) {
     const e = oficiais[i];
     progresso?.("Gerando etiquetas personalizadas", i + 1, oficiais.length);
-    if (!e.rastreio) {
-      semRastreio.push({ arquivo: e.arquivo, sequencia: e.sequencia });
+    const numero = numeroDe.get(e);
+    if (!numero) {
+      if (!e.rastreio && !e.pedidoLido) semRastreio.push({ arquivo: e.arquivo, sequencia: e.sequencia });
+      else sobras.push({ arquivo: e.arquivo, sequencia: e.sequencia, rastreio: e.rastreio, pedidoLido: e.pedidoLido ?? "" });
       continue;
     }
-    const ped = achar(e.rastreio);
-    if (!ped || usados.has(ped.numeroPedido)) {
-      sobras.push({ arquivo: e.arquivo, sequencia: e.sequencia, rastreio: e.rastreio });
+    const daPlanilha = porNumero.get(numero);
+    const doBanco = doSistema.get(numero);
+    const itens = daPlanilha?.itens.length ? daPlanilha.itens : doBanco?.itens ?? [];
+    if (!itens.length || usados.has(numero)) {
+      sobras.push({ arquivo: e.arquivo, sequencia: e.sequencia, rastreio: e.rastreio, pedidoLido: numero });
       continue;
     }
-    usados.add(ped.numeroPedido);
+    usados.add(numero);
+    const clienteNome = daPlanilha?.clienteNome || e.nomeLido || doBanco?.clienteNome || "";
 
-    const paginas: HTMLCanvasElement[] = [];
-    const preEmbalados: { sku: string; quantidade: number }[] = [];
+    const preEmbalados: ItemEtiqueta[] = [];
+    const paraTorres: ItemEtiqueta[] = [];
     const skusSemMapa: string[] = [];
-    for (const it of ped.itens.length ? ped.itens : [{ sku: "", quantidade: 1, nome: "" }]) {
+    for (const it of itens) {
       const sku = limparSku(it.sku);
-      if (SKUS_PRE_EMBALADOS[sku]) {
-        preEmbalados.push({ sku, quantidade: it.quantidade });
-        continue;
+      if (SKUS_PRE_EMBALADOS[sku]) preEmbalados.push({ sku, quantidade: it.quantidade });
+      else {
+        paraTorres.push({ sku, quantidade: it.quantidade });
+        if (!SKU_MAP[sku]) {
+          skusSemMapa.push(sku || "(vazio)");
+          skusSemMapaTodos.add(sku || "(vazio)");
+        }
       }
-      if (!SKU_MAP[sku]) {
-        skusSemMapa.push(sku || "(vazio)");
-        skusSemMapaTodos.add(sku || "(vazio)");
-      }
-      paginas.push(await desenharEtiquetaTorres(ped.clienteNome, sku, it.quantidade));
     }
+    const paginas: HTMLCanvasElement[] = [];
+    if (paraTorres.length) paginas.push(await desenharEtiquetaTorres(clienteNome, paraTorres));
     paginas.push(preEmbalados.length ? marcarPreEmbalado(e.canvas, preEmbalados) : e.canvas);
 
     pedidos.push({
-      numeroPedido: ped.numeroPedido,
+      numeroPedido: numero,
       numeroRastreio: e.rastreio,
-      clienteNome: ped.clienteNome,
-      itens: ped.itens,
+      clienteNome,
+      itens,
       pdfBase64: toBase64(await montarPdf(paginas)),
       skusSemMapa,
     });
@@ -601,6 +804,7 @@ export async function processarLoteEtiquetas(
     arquivosZpl: textos.map((t) => t.nome),
     sobras,
     semRastreio,
+    vinculadosPorNumero,
     pedidosSemEtiqueta: doPlanilha.filter((p) => !comEtiqueta.has(p.numeroPedido)).map((p) => p.numeroPedido),
     skusSemMapa: Array.from(skusSemMapaTodos),
   };
