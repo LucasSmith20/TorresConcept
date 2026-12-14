@@ -19,10 +19,13 @@ export const tipoMovimentacaoEnum = pgEnum("tipo_movimentacao", ["entrada", "sai
 export const plataformaEnum = pgEnum("plataforma", ["shopee", "tiktok", "outro"]);
 export const statusPedidoEnum = pgEnum("status_pedido", [
   "em_separacao",
+  "etiqueta_gerada",
+  "etiqueta_impressa",
   "separado",
   "embalado",
-  "etiqueta_impressa",
   "despachado",
+  "cancelado",
+  "nao_pago",
 ]);
 export const statusLoteEnum = pgEnum("status_lote", ["processando", "concluido", "erro"]);
 export const statusRecompraEnum = pgEnum("status_recompra", ["cotar", "comprado", "aguardando_entrega", "recebido"]);
