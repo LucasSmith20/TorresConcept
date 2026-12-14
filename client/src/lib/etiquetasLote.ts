@@ -52,7 +52,7 @@ export interface ResultadoLote {
   etiquetasLidas: number;
   arquivosZpl: string[];
   /** etiquetas que não acharam pedido (nem pelo nº do pedido, nem pelo rastreio) */
-  sobras: { arquivo: string; sequencia: number; rastreio: string; pedidoLido: string }[];
+  sobras: { arquivo: string; sequencia: number; rastreio: string; pedidoLido: string; pdfBase64: string; nomeLido: string }[];
   /** etiquetas em que nem o QR nem o nº do pedido puderam ser lidos */
   semRastreio: { arquivo: string; sequencia: number }[];
   /** quantos pedidos foram achados pelo nº do pedido impresso na etiqueta */
