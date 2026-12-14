@@ -1,5 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
@@ -28,7 +28,7 @@ export default function Estoque() {
   const [ajusteForm, setAjusteForm] = useState({ quantidade: 1, tipo: "entrada" as TipoAjuste, motivo: "" });
   const [activeTab, setActiveTab] = useState<"estoque" | "movimentacoes">("estoque");
 
-  const { data: estoque, refetch } = trpc.estoque.list.useQuery();
+  const { data: estoque, refetch } = trpc.estoque.list.useQuery();const [plataforma] = usePlataforma();const { data: anunciosEstoque } = trpc.produtos.anuncios.useQuery();const idsProdutosLojaEstoque = new Set<number>((plataforma === "todas" ? (anunciosEstoque || []) : (anunciosEstoque || []).filter((a: any) => a.plataforma === plataforma)).flatMap((a: any) => (a.variacoes || []).map((v: any) => v.produtoId).filter(Boolean)));
   const { data: movimentacoes } = trpc.estoque.movimentacoes.useQuery({ limit: 50 });
   const { data: valorizado } = trpc.estoque.valorizado.useQuery();
   const ajustarMutation = trpc.estoque.ajustar.useMutation({
@@ -41,7 +41,7 @@ export default function Estoque() {
     onError: (err) => toast.error("Erro: " + err.message),
   });
 
-  const filtered = estoque?.filter((e) => {
+  const filtered = estoque?.filter((e) => {if (plataforma !== "todas" && !idsProdutosLojaEstoque.has(e.produtoId ?? e.produto?.id)) return false;
     if (!search) return true;
     const s = search.toLowerCase();
     return (
@@ -54,7 +54,7 @@ export default function Estoque() {
   const normais = filtered.filter((e) => e.quantidadeDisponivel > e.quantidadeMinima);
 
   return (
-    <TorresLayout title="Controlo de Estoque" subtitle="Entradas, saídas e ajustes de inventário">
+    <TorresLayout title="Controlo de Estoque" subtitle="Entradas, saídas e ajustes de inventário · estoque físico compartilhado entre lojas">
       <div className="space-y-5">
         {/* Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
