@@ -24,3 +24,5 @@ insert into public.sku_etiquetas ("sku","titulo","dica","status","nomeShopee","o
 on conflict ("sku") do nothing;
 
 -- Ajuste3 publicado 2026-12-14
+
+-- deploy api
