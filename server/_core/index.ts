@@ -3,6 +3,8 @@ import net from "net";
 import { createApp } from "./app";
 import { serveStatic, setupVite } from "./vite";
 
+export const app = createApp();
+
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
     const server = net.createServer();
@@ -23,7 +25,6 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 }
 
 async function startServer() {
-  const app = createApp();
   const server = createServer(app);
 
   // development mode uses Vite, production mode uses static files
@@ -37,7 +38,7 @@ async function startServer() {
   const port = await findAvailablePort(preferredPort);
 
   if (port !== preferredPort) {
-    console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
+    console.log(`Port ${preferredPort} is busy, using ${port} instead`);
   }
 
   server.listen(port, () => {
@@ -45,4 +46,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+const isMainModule = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
+if (isMainModule) {
+  startServer().catch(console.error);
+}
