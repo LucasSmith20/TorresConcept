@@ -22,10 +22,10 @@ type Resumo = {
   erros: { numeroPedido: string; erro: string }[];
   etiquetasLidas: number;
   porNumero: number;
-  sobras: { arquivo: string; sequencia: number; rastreio: string; pedidoLido: string }[];
+  sobras: { arquivo: string; sequencia: number; rastreio: string; pedidoLido: string; pdfBase64?: string; nomeLido?: string }[];
   semRastreio: { arquivo: string; sequencia: number }[];
   pedidosSemEtiqueta: string[];
-  skusSemMapa: string[];
+  skusSemMapa: string[]; orfasGuardadas: number; orfasVinculadas: number;
 };
 
 const LOTE_ENVIO = 20; // pedidos por chamada ao servidor
@@ -106,7 +106,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
   const salvarMut = trpc.pedidos.salvarEtiquetasLote.useMutation();
   const anexarPdfMut = trpc.pedidos.anexarEtiquetaLote.useMutation();
   const textosQuery = trpc.pedidos.skuEtiquetasListar.useQuery(undefined, { retry: false });
-  const registrarSkusMut = trpc.pedidos.skuEtiquetasRegistrarPendentes.useMutation();
+  const registrarSkusMut = trpc.pedidos.skuEtiquetasRegistrarPendentes.useMutation(); const guardarOrfasMut = trpc.pedidos.guardarEtiquetasOrfas.useMutation(); const vincularOrfasMut = trpc.pedidos.vincularEtiquetasOrfas.useMutation();
   void impressoes;
 
   // depois de imprimir, o resumo do lote some (não fica eternamente na tela)
@@ -182,7 +182,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
         await registrarSkusMut.mutateAsync({ itens: r.skusSemMapaDetalhe.slice(0, 50).map((x) => ({ sku: x.sku, nomeShopee: x.nome })) }).catch((e) => toast.error(e.message));
         textosQuery.refetch();
       }
-      setResumo({ salvos, criados, jaImpressos, erros, etiquetasLidas: r.etiquetasLidas, porNumero: r.vinculadosPorNumero, sobras: r.sobras, semRastreio: r.semRastreio, pedidosSemEtiqueta: r.pedidosSemEtiqueta, skusSemMapa: r.skusSemMapa });
+      let orfasGuardadas = 0; try { const itensOrfa = r.sobras.filter((s) => s.pdfBase64).map((s) => ({ numeroPedido: s.pedidoLido || undefined, numeroRastreio: s.rastreio || undefined, clienteNome: s.nomeLido || undefined, nomeArquivo: s.arquivo, pdfBase64: s.pdfBase64 as string })); for (let i = 0; i < itensOrfa.length; i += 25) { const g = await guardarOrfasMut.mutateAsync({ itens: itensOrfa.slice(i, i + 25) }); orfasGuardadas += g.guardadas; } } catch { /* fila de órfãs é best-effort */ } let orfasVinculadas = 0; try { const v = await vincularOrfasMut.mutateAsync(); orfasVinculadas = v.vinculadas; } catch { /* idem */ } setResumo({ salvos, criados, jaImpressos, erros, etiquetasLidas: r.etiquetasLidas, porNumero: r.vinculadosPorNumero, sobras: r.sobras, semRastreio: r.semRastreio, pedidosSemEtiqueta: r.pedidosSemEtiqueta, skusSemMapa: r.skusSemMapa, orfasGuardadas, orfasVinculadas });
       toast.success(`${salvos} etiqueta(s) prontas e vinculadas aos pedidos`);
       onAtualizado();
       refetchStatus();
@@ -251,7 +251,7 @@ export default function EtiquetasLotePanel({ pedidos, selecionados, onAtualizado
             <Kpi titulo="Pedidos novos criados" valor={resumo.criados} />
             <Kpi titulo="Já impressas (puladas)" valor={resumo.jaImpressos.length} />
           </div>
-          <Alerta titulo="Etiquetas sem pedido no sistema" itens={resumo.sobras.map((s) => `${s.pedidoLido || "nº ilegível"} · ${s.rastreio || "sem rastreio"} (${s.arquivo.split("/").pop()} #${s.sequencia})`)} dica="O pedido ainda não foi importado no sistema (ou o nº não pôde ser lido). Importe os pedidos, ou suba junto a planilha exportada da Shopee, e envie estas etiquetas de novo." />
+          <Alerta titulo="Etiquetas sem pedido no sistema" dica={resumo.orfasGuardadas > 0 ? resumo.orfasGuardadas + " guardada(s) na fila — vinculam automaticamente quando o pedido entrar no sistema" + (resumo.orfasVinculadas ? "; " + resumo.orfasVinculadas + " já vinculada(s) nesta rodada" : "") : undefined} itens={resumo.sobras.map((s) => `${s.pedidoLido || "nº ilegível"} · ${s.rastreio || "sem rastreio"} (${s.arquivo.split("/").pop()} #${s.sequencia})`)} dica="O pedido ainda não foi importado no sistema (ou o nº não pôde ser lido). Importe os pedidos, ou suba junto a planilha exportada da Shopee, e envie estas etiquetas de novo." />
           <Alerta titulo="Etiquetas ilegíveis (sem QR e sem nº do pedido)" itens={resumo.semRastreio.map((s) => `${s.arquivo.split("/").pop()} #${s.sequencia}`)} />
           <Alerta titulo="Pedidos da planilha sem etiqueta" itens={resumo.pedidosSemEtiqueta} dica="Faltou gerar/baixar o ZPL desses pedidos na Shopee. Baixe e suba só eles." />
           <Alerta titulo="Produtos novos sem texto de etiqueta (sugestão criada — aprove no quadro abaixo)" itens={resumo.skusSemMapa} />
