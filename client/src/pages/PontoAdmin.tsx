@@ -180,7 +180,7 @@ export default function PontoAdmin() {
   };
 
   return (
-    <TorresLayout title="Ponto — Painel Admin" subtitle="Gerencie os registros de ponto de toda a equipa">
+    <TorresLayout filtroLoja="compartilhado" title="Ponto — Painel Admin" subtitle="Gerencie os registros de ponto de toda a equipa">
       <div className="space-y-6">
         {/* Filters */}
         <div className="flex flex-wrap gap-3 items-end">
