@@ -231,6 +231,21 @@ export const etiquetaImpressoes = pgTable("etiqueta_impressoes", {
 
 export type EtiquetaImpressao = typeof etiquetaImpressoes.$inferSelect;
 
+// ─── TEXTOS DA ETIQUETA TORRES POR SKU (sugestão → aprovação do admin) ───
+export const skuEtiquetas = pgTable("sku_etiquetas", {
+  sku: varchar("sku", { length: 100 }).primaryKey(),
+  titulo: varchar("titulo", { length: 120 }).notNull(),
+  dica: text("dica").notNull(),
+  status: varchar("status", { length: 20 }).default("pendente").notNull(), // pendente | aprovado | rejeitado
+  nomeShopee: text("nomeShopee"),
+  origem: varchar("origem", { length: 30 }).default("automatica").notNull(), // automatica | ia | manual
+  aprovadoPor: integer("aprovadoPor"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+});
+
+export type SkuEtiqueta = typeof skuEtiquetas.$inferSelect;
+
 // ─── RECOMPRAS ────────────────────────────────────────────────────────────────
 export const recompras = pgTable("recompras", {
   id: serial("id").primaryKey(),
