@@ -2,9 +2,13 @@ import { callShopApi, getComments, getConversationList, getMessages, sendChatMes
 import {
   createItemPedido,
   createPedido,
-  createProduto,
   getPedidoByNumeroPedido,
   getProdutoByCodigoInterno,
+  upsertAnuncioShopee,
+  upsertAnuncioVariacao,
+  getProdutoBySku,
+  getAnuncioShopeeByItemId,
+  vincularVariacoesAProdutos,
   getShopeeLojaByShopId,
   updateShopeeLojaSincronizacao,
   getAvaliacaoByCommentId,
@@ -48,75 +52,216 @@ const STATUS_FRASE: Record<string, string> = {
   despachado: "já foi despachado e está a caminho",
 };
 
+const SHOPEE_IMG = "https://down-br.img.susercontent.com/file/";
+const imgUrl = (id?: string | null) => (id ? `${SHOPEE_IMG}${id}` : null);
+const num = (v: unknown) => (v === undefined || v === null || v === "" ? null : String(v));
+const tsShopee = (s?: number) => (s ? new Date(s * 1000) : null);
+const STATUS_TEXTO: Record<string, string> = {
+  NORMAL: "ativo",
+  UNLIST: "deslistado",
+  BANNED: "banido",
+  REVIEWING: "revisao",
+  SELLER_DELETE: "excluido",
+  SHOPEE_DELETE: "excluido",
+};
+
+type ShopeeItemBase = {
+  item_id: number;
+  item_name: string;
+  item_sku?: string;
+  item_status?: string;
+  has_model?: boolean;
+  create_time?: number;
+  update_time?: number;
+  category_id?: number;
+  image?: { image_id_list?: string[]; image_url_list?: string[] };
+  price_info?: { original_price?: number; current_price?: number }[];
+  stock_info_v2?: { summary_info?: { total_available_stock?: number } };
+};
+
+type ShopeeModel = {
+  model_id: number;
+  model_sku?: string;
+  model_name?: string;
+  tier_index?: number[];
+  price_info?: { original_price?: number; current_price?: number }[];
+  stock_info_v2?: {
+    summary_info?: { total_available_stock?: number };
+    seller_stock?: { stock?: number }[];
+  };
+  image?: { image_id?: string; image_url?: string };
+};
+
+type ShopeeTier = { name?: string; option_list?: { option?: string; image?: { image_id?: string } }[] };
+
 /**
- * Pulls the first page of active products from a connected Shopee shop and
- * upserts them into the local `produtos` catalog. Products are matched by
- * `codigoInterno = SHOPEE-<item_id>` so re-running sync is idempotent.
+ * Sincroniza TODO o catálogo da loja (todas as páginas, anúncios ativos e
+ * deslistados) para anuncios_shopee + anuncio_variacoes, e garante 1 produto
+ * físico por SKU de variação (vincularVariacoesAProdutos). Idempotente.
+ *
+ * Endpoints (Open API v2): product.get_item_list (paginado, até 100/página),
+ * product.get_item_base_info (até 50 ids), product.get_item_extra_info
+ * (vendidos/visualizações/curtidas) e product.get_model_list (por item com variação).
  */
 export async function syncProdutosShopee(shopId: string) {
   const loja = await getShopeeLojaByShopId(shopId);
   if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
 
-  const listResp = await callShopApi<{
-    response?: { item?: { item_id: number }[] };
-    error?: string;
-    message?: string;
-  }>("/api/v2/product/get_item_list", shopId, loja.accessToken, {
-    query: { offset: 0, page_size: 50, item_status: "NORMAL" },
-  });
-
-  if (listResp.error) {
-    throw new Error(`Shopee product.get_item_list: ${listResp.message ?? listResp.error}`);
-  }
-
-  const itemIds = (listResp.response?.item ?? []).map((i) => i.item_id);
-  if (itemIds.length === 0) {
-    await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos");
-    return { processados: 0, novos: 0, atualizados: 0 };
-  }
-
-  const infoResp = await callShopApi<{
-    response?: {
-      item_list?: {
-        item_id: number;
-        item_name: string;
-        item_sku?: string;
-        image?: { image_url_list?: string[] };
-        price_info?: { current_price?: number }[];
-      }[];
-    };
-    error?: string;
-    message?: string;
-  }>("/api/v2/product/get_item_base_info", shopId, loja.accessToken, {
-    query: { item_id_list: itemIds.join(",") },
-  });
-
-  if (infoResp.error) {
-    throw new Error(`Shopee product.get_item_base_info: ${infoResp.message ?? infoResp.error}`);
+  // 1) Todos os item_id (paginado)
+  const itemIds: number[] = [];
+  for (const status of ["NORMAL", "UNLIST"]) {
+    let offset = 0;
+    for (let guarda = 0; guarda < 200; guarda++) {
+      const resp = await callShopApi<{
+        response?: { item?: { item_id: number }[]; has_next_page?: boolean; next_offset?: number };
+        error?: string;
+        message?: string;
+      }>("/api/v2/product/get_item_list", shopId, loja.accessToken, {
+        query: { offset, page_size: 100, item_status: status },
+      });
+      if (resp.error) throw new Error(`Shopee product.get_item_list: ${resp.message ?? resp.error}`);
+      for (const i of resp.response?.item ?? []) itemIds.push(i.item_id);
+      if (!resp.response?.has_next_page) break;
+      offset = resp.response.next_offset ?? offset + 100;
+    }
   }
 
   let novos = 0;
   let atualizados = 0;
+  let variacoes = 0;
 
-  for (const item of infoResp.response?.item_list ?? []) {
-    const codigoInterno = `SHOPEE-${item.item_id}`;
-    const existente = await getProdutoByCodigoInterno(codigoInterno);
-    if (existente) {
-      atualizados += 1;
-      continue;
-    }
-    await createProduto({
-      codigoInterno,
-      sku: item.item_sku || undefined,
-      nome: item.item_name,
-      fotoUrl: item.image?.image_url_list?.[0] || undefined,
-      precoVenda: item.price_info?.[0]?.current_price ? String(item.price_info[0].current_price) : "0.00",
+  // 2) Detalhes em lotes de 50
+  for (let i = 0; i < itemIds.length; i += 50) {
+    const lote = itemIds.slice(i, i + 50);
+    const base = await callShopApi<{ response?: { item_list?: ShopeeItemBase[] }; error?: string; message?: string }>(
+      "/api/v2/product/get_item_base_info",
+      shopId,
+      loja.accessToken,
+      { query: { item_id_list: lote.join(",") } }
+    );
+    if (base.error) throw new Error(`Shopee product.get_item_base_info: ${base.message ?? base.error}`);
+
+    const extra = await callShopApi<{
+      response?: { item_list?: { item_id: number; sale?: number; views?: number; likes?: number }[] };
+      error?: string;
+    }>("/api/v2/product/get_item_extra_info", shopId, loja.accessToken, {
+      query: { item_id_list: lote.join(",") },
     });
-    novos += 1;
+    const extraPorItem = new Map((extra.response?.item_list ?? []).map((e) => [e.item_id, e]));
+
+    for (const item of base.response?.item_list ?? []) {
+      const capaId = item.image?.image_id_list?.[0] ?? null;
+      const ex = extraPorItem.get(item.item_id);
+      let models: ShopeeModel[] = [];
+      let tiers: ShopeeTier[] = [];
+      if (item.has_model) {
+        const ml = await callShopApi<{
+          response?: { model?: ShopeeModel[]; tier_variation?: ShopeeTier[] };
+          error?: string;
+          message?: string;
+        }>("/api/v2/product/get_model_list", shopId, loja.accessToken, { query: { item_id: item.item_id } });
+        if (ml.error) throw new Error(`Shopee product.get_model_list (${item.item_id}): ${ml.message ?? ml.error}`);
+        models = ml.response?.model ?? [];
+        tiers = ml.response?.tier_variation ?? [];
+      }
+
+      const precosOrig = models.length
+        ? models.map((m) => m.price_info?.[0]?.original_price ?? 0)
+        : [item.price_info?.[0]?.original_price ?? 0];
+      const precosAtuais = models.length
+        ? models.map((m) => m.price_info?.[0]?.current_price ?? 0)
+        : [item.price_info?.[0]?.current_price ?? 0];
+      const estoqueTotal = models.length
+        ? models.reduce((s, m) => s + (m.stock_info_v2?.summary_info?.total_available_stock ?? 0), 0)
+        : item.stock_info_v2?.summary_info?.total_available_stock ?? 0;
+
+      const anuncioId = await upsertAnuncioShopee({
+        itemId: item.item_id,
+        nome: item.item_name,
+        skuPai: item.item_sku || null,
+        status: null,
+        statusTexto: STATUS_TEXTO[item.item_status ?? ""] ?? item.item_status ?? null,
+        capaImagemId: capaId,
+        capaUrl: imgUrl(capaId),
+        precoMin: num(Math.min(...precosOrig)),
+        precoMax: num(Math.max(...precosOrig)),
+        precoVendaMin: num(Math.min(...precosAtuais)),
+        precoVendaMax: num(Math.max(...precosAtuais)),
+        temDesconto: precosAtuais.some((p, k) => p > 0 && p < precosOrig[k]),
+        estoqueTotal,
+        vendidos: ex?.sale ?? 0,
+        visualizacoes: ex?.views ?? 0,
+        curtidas: ex?.likes ?? 0,
+        temVariacoes: models.length > 0,
+        categoriaPath: item.category_id ? [item.category_id] : null,
+        criadoShopeeEm: tsShopee(item.create_time),
+        atualizadoShopeeEm: tsShopee(item.update_time),
+      });
+      if (models.length === 0) {
+        // Anúncio sem variação: 1 linha com modelId 0
+        await upsertAnuncioVariacao({
+          anuncioId,
+          itemId: item.item_id,
+          modelId: 0,
+          nome: null,
+          sku: item.item_sku || null,
+          tierIndex: [0],
+          imagemId: capaId,
+          imagemUrl: imgUrl(capaId),
+          precoOriginal: num(item.price_info?.[0]?.original_price),
+          precoPromocional:
+            item.price_info?.[0]?.current_price &&
+            item.price_info[0].current_price < (item.price_info[0].original_price ?? 0)
+              ? num(item.price_info[0].current_price)
+              : null,
+          estoqueDisponivel: item.stock_info_v2?.summary_info?.total_available_stock ?? 0,
+          estoqueVendedor: item.stock_info_v2?.summary_info?.total_available_stock ?? 0,
+          vendidos: ex?.sale ?? 0,
+          isDefault: true,
+        });
+        variacoes += 1;
+      } else {
+        for (const m of models) {
+          // Nome da variação = opções das tiers ("Preto", "2un", "Preto + 2un")
+          const nomeVar =
+            m.model_name ||
+            (m.tier_index ?? [])
+              .map((idx, t) => tiers[t]?.option_list?.[idx]?.option)
+              .filter(Boolean)
+              .join(" / ") ||
+            null;
+          const imgVar = m.image?.image_id ?? tiers[0]?.option_list?.[m.tier_index?.[0] ?? -1]?.image?.image_id ?? capaId;
+          const orig = m.price_info?.[0]?.original_price;
+          const atual = m.price_info?.[0]?.current_price;
+          await upsertAnuncioVariacao({
+            anuncioId,
+            itemId: item.item_id,
+            modelId: m.model_id,
+            nome: nomeVar,
+            sku: m.model_sku || item.item_sku || null,
+            tierIndex: m.tier_index ?? null,
+            imagemId: imgVar,
+            imagemUrl: imgUrl(imgVar),
+            precoOriginal: num(orig),
+            precoPromocional: atual && orig && atual < orig ? num(atual) : null,
+            estoqueDisponivel: m.stock_info_v2?.summary_info?.total_available_stock ?? 0,
+            estoqueVendedor: (m.stock_info_v2?.seller_stock ?? []).reduce((s, x) => s + (x.stock ?? 0), 0),
+            vendidos: 0, // a Open API não traz vendidos por variação
+            isDefault: false,
+          });
+          variacoes += 1;
+        }
+      }
+    }
   }
 
+  const vinculo = await vincularVariacoesAProdutos();
+  novos = vinculo.produtosCriados;
+  atualizados = itemIds.length;
+
   await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos");
-  return { processados: itemIds.length, novos, atualizados };
+  // processados = anúncios lidos; novos = produtos físicos criados; atualizados = anúncios gravados
+  return { processados: itemIds.length, novos, atualizados, variacoes };
 }
 
 /**
@@ -241,11 +386,15 @@ export async function syncPedidosShopee(shopId: string) {
     const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
     if (pedidoCriado) {
       for (const item of order.item_list ?? []) {
-        const produto = item.item_id ? await getProdutoByCodigoInterno(`SHOPEE-${item.item_id}`) : undefined;
+        // SKU da variação tem prioridade (é o SKU vendável); o do anúncio é o "pai".
+        const skuVendido = item.model_sku || item.item_sku || undefined;
+        const produto =
+          (skuVendido ? await getProdutoBySku(skuVendido) : undefined) ??
+          (item.item_id ? await getProdutoByCodigoInterno(`SHOPEE-${item.item_id}`) : undefined);
         await createItemPedido({
           pedidoId: pedidoCriado.id,
           produtoId: produto?.id,
-          skuAnuncio: item.item_sku || item.model_sku || undefined,
+          skuAnuncio: skuVendido,
           nomeProduto: item.item_name || item.model_name || undefined,
           quantidade: item.model_quantity_purchased || 1,
           precoUnitario: item.model_discounted_price !== undefined
@@ -296,8 +445,10 @@ export async function syncAvaliacoesShopee(shopId: string) {
       const nota = c.rating_star ?? 5;
       let nomeProduto = c.item_id ? `Item ${c.item_id}` : "Produto";
       if (c.item_id) {
-        const produto = await getProdutoByCodigoInterno(`SHOPEE-${c.item_id}`);
-        if (produto) nomeProduto = produto.nome;
+        const anuncio = await getAnuncioShopeeByItemId(c.item_id);
+        const produto = anuncio ? undefined : await getProdutoByCodigoInterno(`SHOPEE-${c.item_id}`);
+        if (anuncio) nomeProduto = anuncio.nome;
+        else if (produto) nomeProduto = produto.nome;
       }
 
       let respostaSugerida: string | undefined;

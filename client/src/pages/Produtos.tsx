@@ -2,6 +2,9 @@ import TorresLayout from "@/components/TorresLayout";
 import { trpc } from "@/lib/trpc";
 import {
   Box,
+  ChevronRight,
+  Layers,
+  ShoppingBag,
   DollarSign,
   Edit2,
   Eye,
@@ -52,8 +55,12 @@ export default function Produtos() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingUploadId, setPendingUploadId] = useState<number | null>(null);
 
+  const [modo, setModo] = useState<"anuncios" | "skus">("anuncios");
+  const [anuncioAberto, setAnuncioAberto] = useState<any | null>(null);
+
   const utils = trpc.useUtils();
   const { data: produtos } = trpc.produtos.list.useQuery({});
+  const { data: anuncios, isLoading: anunciosLoading } = trpc.produtos.anuncios.useQuery();
 
   const createMutation = trpc.produtos.create.useMutation({
     onSuccess: () => {
@@ -106,6 +113,31 @@ export default function Produtos() {
       (p.sku ?? "").toLowerCase().includes(s)
     );
   });
+
+  const anunciosFiltrados = (anuncios ?? []).filter((a: any) => {
+    if (!search) return true;
+    const t = search.toLowerCase();
+    return (
+      a.nome.toLowerCase().includes(t) ||
+      (a.skuPai ?? "").toLowerCase().includes(t) ||
+      String(a.itemId).includes(t) ||
+      a.variacoes.some(
+        (v: any) =>
+          (v.variacao.sku ?? "").toLowerCase().includes(t) || (v.variacao.nome ?? "").toLowerCase().includes(t)
+      )
+    );
+  });
+
+  // Abre o formulário de edição do produto físico ligado a uma variação
+  const editarProdutoDaVariacao = (produtoId: number | null | undefined) => {
+    const p = (produtos ?? []).find((x) => x.id === produtoId);
+    if (!p) {
+      toast.error("Produto físico desta variação não encontrado.");
+      return;
+    }
+    setAnuncioAberto(null);
+    handleEdit(p);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,11 +224,27 @@ export default function Produtos() {
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
-              placeholder="Buscar por nome, código interno ou SKU..."
+              placeholder={modo === "anuncios" ? "Buscar anúncio, SKU, variação ou ID da Shopee..." : "Buscar por nome, código interno ou SKU..."}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-9 pr-4 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring"
             />
+          </div>
+          <div className="flex rounded-xl border border-border bg-background p-1 shrink-0">
+            {[
+              { k: "anuncios", label: "Anúncios", icon: ShoppingBag },
+              { k: "skus", label: "SKUs", icon: Layers },
+            ].map((o) => (
+              <button
+                key={o.k}
+                onClick={() => setModo(o.k as "anuncios" | "skus")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  modo === o.k ? "bg-primary text-primary-foreground shadow" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <o.icon size={13} /> {o.label}
+              </button>
+            ))}
           </div>
           <button
             onClick={() => {
@@ -342,8 +390,85 @@ export default function Produtos() {
           </div>
         )}
 
-        {/* Products Grid */}
-        {filtered.length === 0 ? (
+        {/* Anúncios (agrupado como na Shopee) */}
+        {modo === "anuncios" && (
+          anunciosLoading ? (
+            <div className="card-premium p-12 text-center text-sm text-muted-foreground">Carregando anúncios...</div>
+          ) : anunciosFiltrados.length === 0 ? (
+            <div className="card-premium p-12 text-center">
+              <ShoppingBag size={40} className="text-muted-foreground/30 mx-auto mb-3" />
+              <p className="text-muted-foreground text-sm">
+                {(anuncios?.length ?? 0) === 0 ? "Nenhum anúncio sincronizado da Shopee." : "Nenhum anúncio encontrado."}
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {anunciosFiltrados.length} anúncio(s) ·{" "}
+                {anunciosFiltrados.reduce((s: number, a: any) => s + a.variacoes.length, 0)} variação(ões)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {anunciosFiltrados.map((a: any) => {
+                  const nVar = a.temVariacoes ? a.variacoes.length : 0;
+                  const faixa =
+                    a.precoVendaMin && a.precoVendaMax && a.precoVendaMin !== a.precoVendaMax
+                      ? `${fmt(a.precoVendaMin)} – ${fmt(a.precoVendaMax)}`
+                      : fmt(a.precoVendaMin ?? a.precoMin);
+                  const precoCheio =
+                    a.temDesconto && a.precoMin && a.precoMin !== a.precoVendaMin ? fmt(a.precoMin) : null;
+                  return (
+                    <button
+                      key={a.id}
+                      onClick={() => setAnuncioAberto(a)}
+                      className="card-premium p-4 flex flex-col gap-3 text-left hover:border-primary/40 hover:shadow-lg transition-all group"
+                    >
+                      <div className="relative w-full aspect-square rounded-lg bg-muted/50 overflow-hidden">
+                        {a.capaUrl ? (
+                          <img src={a.capaUrl} alt={a.nome} loading="lazy" className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Package size={32} className="text-muted-foreground/30" />
+                          </div>
+                        )}
+                        {nVar > 0 && (
+                          <span className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 bg-black/75 text-white rounded-lg text-[10px] font-semibold">
+                            <Layers size={11} /> {nVar} variações
+                          </span>
+                        )}
+                        {a.statusTexto && a.statusTexto !== "ativo" && (
+                          <span className="absolute top-2 right-2 px-2 py-1 bg-amber-500 text-white rounded-lg text-[10px] font-semibold uppercase">
+                            {a.statusTexto}
+                          </span>
+                        )}
+                        {a.estoqueTotal === 0 && (
+                          <span className="absolute bottom-2 left-2 px-2 py-1 bg-red-600 text-white rounded-lg text-[10px] font-semibold">
+                            Sem estoque
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1.5 flex-1">
+                        <p className="font-semibold text-sm text-foreground leading-tight line-clamp-2">{a.nome}</p>
+                        {a.skuPai && <p className="text-[10px] font-mono text-muted-foreground">{a.skuPai}</p>}
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm font-bold text-primary">{faixa}</span>
+                          {precoCheio && <span className="text-[10px] text-muted-foreground line-through">{precoCheio}</span>}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-border/50 text-[11px] text-muted-foreground">
+                        <span>{a.vendidos.toLocaleString("pt-BR")} vendidos</span>
+                        <span>Estoque {a.estoqueTotal.toLocaleString("pt-BR")}</span>
+                        <ChevronRight size={14} className="text-primary opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )
+        )}
+
+        {/* Products Grid (1 card por SKU / produto físico) */}
+        {modo === "skus" && (filtered.length === 0 ? (
           <div className="card-premium p-12 text-center">
             <Box size={40} className="text-muted-foreground/30 mx-auto mb-3" />
             <p className="text-muted-foreground text-sm">
@@ -456,8 +581,105 @@ export default function Produtos() {
               );
             })}
           </div>
-        )}
+        ))}
       </div>
+
+      {/* Anúncio aberto: variações dentro do anúncio */}
+      {anuncioAberto && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setAnuncioAberto(null)}>
+          <div
+            className="bg-background rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex gap-4 p-5 border-b border-border">
+              {anuncioAberto.capaUrl && (
+                <img src={anuncioAberto.capaUrl} alt="" className="w-24 h-24 rounded-xl object-cover shrink-0" />
+              )}
+              <div className="flex-1 min-w-0 space-y-1">
+                <h2 className="font-serif font-semibold text-lg text-foreground leading-tight">{anuncioAberto.nome}</h2>
+                <p className="text-xs text-muted-foreground font-mono">
+                  {anuncioAberto.skuPai ?? "sem SKU pai"} · ID Shopee {anuncioAberto.itemId}
+                </p>
+                <div className="flex flex-wrap gap-3 text-xs text-muted-foreground pt-1">
+                  <span>{anuncioAberto.vendidos.toLocaleString("pt-BR")} vendidos</span>
+                  <span>{anuncioAberto.visualizacoes.toLocaleString("pt-BR")} visualizações</span>
+                  <span>{anuncioAberto.curtidas.toLocaleString("pt-BR")} curtidas</span>
+                  <span>Estoque Shopee {anuncioAberto.estoqueTotal.toLocaleString("pt-BR")}</span>
+                </div>
+              </div>
+              <button onClick={() => setAnuncioAberto(null)} className="p-1.5 h-fit rounded-lg hover:bg-muted transition-colors shrink-0">
+                <X size={16} className="text-muted-foreground" />
+              </button>
+            </div>
+            <div className="overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground sticky top-0">
+                  <tr>
+                    <th className="text-left px-4 py-2 font-semibold">Variação</th>
+                    <th className="text-left px-3 py-2 font-semibold">SKU</th>
+                    <th className="text-right px-3 py-2 font-semibold">Preço</th>
+                    <th className="text-right px-3 py-2 font-semibold">Custo</th>
+                    <th className="text-right px-3 py-2 font-semibold">Margem</th>
+                    <th className="text-right px-3 py-2 font-semibold">Estoque Shopee</th>
+                    <th className="text-right px-3 py-2 font-semibold">Vendidos</th>
+                    <th className="px-3 py-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {anuncioAberto.variacoes.map(({ variacao: v, produto: p }: any) => {
+                    const preco = parseFloat(v.precoPromocional ?? v.precoOriginal ?? "0");
+                    const custo = p
+                      ? parseFloat(p.custoProduto ?? "0") + parseFloat(p.custoInsumos ?? "0") + parseFloat(p.custoOutros ?? "0")
+                      : 0;
+                    const margem = preco > 0 && custo > 0 ? ((preco - custo) / preco) * 100 : null;
+                    return (
+                      <tr key={v.id} className="hover:bg-muted/20">
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-3">
+                            {v.imagemUrl ? (
+                              <img src={v.imagemUrl} alt="" loading="lazy" className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-muted shrink-0" />
+                            )}
+                            <span className="font-medium text-foreground">{v.nome ?? "Única"}</span>
+                            {p?.isKit && (
+                              <span className="text-[9px] px-1.5 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 rounded font-medium">KIT</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-muted-foreground">{v.sku ?? "—"}</td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <span className="font-semibold text-primary">{fmt(String(preco)) ?? "—"}</span>
+                          {v.precoPromocional && (
+                            <span className="block text-[10px] text-muted-foreground line-through">{fmt(v.precoOriginal)}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap text-muted-foreground">{custo > 0 ? fmt(String(custo)) : "—"}</td>
+                        <td className={`px-3 py-2.5 text-right whitespace-nowrap font-medium ${margem === null ? "text-muted-foreground" : margem >= 10 ? "text-emerald-600" : "text-red-600"}`}>
+                          {margem === null ? "—" : `${margem.toFixed(1)}%`}
+                        </td>
+                        <td className={`px-3 py-2.5 text-right ${v.estoqueDisponivel === 0 ? "text-red-600 font-semibold" : ""}`}>
+                          {v.estoqueDisponivel.toLocaleString("pt-BR")}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">{v.vendidos.toLocaleString("pt-BR")}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <button
+                            onClick={() => editarProdutoDaVariacao(p?.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground hover:text-primary hover:bg-primary/5 rounded-lg transition-all"
+                            title="Editar custo, localização e dados do produto físico"
+                          >
+                            <Edit2 size={12} /> Editar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* View Dialog */}
       {viewProduto && (
