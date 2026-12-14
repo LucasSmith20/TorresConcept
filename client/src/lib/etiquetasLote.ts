@@ -60,6 +60,8 @@ export interface ResultadoLote {
   /** pedidos da planilha (status A Enviar) que ficaram sem etiqueta oficial */
   pedidosSemEtiqueta: string[];
   skusSemMapa: string[];
+  /** SKUs sem texto + nome do anúncio, para criar a sugestão de título/dica */
+  skusSemMapaDetalhe: { sku: string; nome: string }[];
 }
 export type BuscarNoSistema = (q: { rastreios?: string[]; numeros?: string[] }) => Promise<PedidoPlanilha[]>;
 export type Progresso = (msg: string, atual?: number, total?: number) => void;
@@ -329,16 +331,22 @@ function distancia(a: string, b: string): number {
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
-/** Acha o nº do pedido entre os conhecidos: exato, ou com até 2 caracteres trocados (erro de leitura) e sem empate. */
-function resolverNumero(lido: string, conhecidos: string[]): string {
+/** Troca letras que o OCR confunde com números pelo "mesmo" caractere, para comparar sem esse ruído. */
+function canonico(t: string): string {
+  const mapa: Record<string, string> = { O: "0", Q: "0", D: "0", I: "1", L: "1", J: "1", T: "1", Z: "2", S: "5", B: "8", G: "6" };
+  return t.replace(/[OQDILJTZSBG]/g, (c) => mapa[c]);
+}
+/** Acha o nº do pedido entre os conhecidos: exato, ou com até 2 diferenças (erro de leitura) e sem empate. */
+export function resolverNumero(lido: string, conhecidos: string[]): string {
   if (!lido) return "";
   if (conhecidos.includes(lido)) return lido;
+  const lidoC = canonico(lido);
   let melhor = "";
   let melhorD = 3;
   let empate = false;
   for (const k of conhecidos) {
     if (Math.abs(k.length - lido.length) > 2) continue;
-    const dd = distancia(lido, k);
+    const dd = Math.min(distancia(lido, k), distancia(lidoC, canonico(k)));
     if (dd < melhorD) {
       melhor = k;
       melhorD = dd;
@@ -465,8 +473,16 @@ export interface ItemEtiqueta {
   quantidade: number;
 }
 const DICA_PADRAO = "Obrigado pela sua compra! Seu pedido foi separado com carinho pela nossa equipe.";
+// textos aprovados no sistema (tabela sku_etiquetas) — têm prioridade sobre o SKU_MAP do arquivo
+let TEXTOS_APROVADOS: Record<string, [string, string]> = {};
+export function definirTextosAprovados(m: Record<string, [string, string]>) {
+  TEXTOS_APROVADOS = m;
+}
+export function temTexto(sku: string) {
+  return !!(TEXTOS_APROVADOS[sku] || SKU_MAP[sku]);
+}
 function dadosSku(sku: string): { produto: string; dica: string; mapeado: boolean } {
-  const m = SKU_MAP[sku];
+  const m = TEXTOS_APROVADOS[sku] ?? SKU_MAP[sku];
   return m ? { produto: m[0], dica: m[1], mapeado: true } : { produto: `Produto não mapeado\nSKU: ${sku}`, dica: DICA_PADRAO, mapeado: false };
 }
 
@@ -747,7 +763,7 @@ export async function processarLoteEtiquetas(
   const pedidos: PedidoComEtiqueta[] = [];
   const sobras: ResultadoLote["sobras"] = [];
   const semRastreio: ResultadoLote["semRastreio"] = [];
-  const skusSemMapaTodos = new Set<string>();
+  const skusSemMapaTodos = new Map<string, string>(); // sku → nome do anúncio
 
   for (let i = 0; i < oficiais.length; i++) {
     const e = oficiais[i];
@@ -776,9 +792,9 @@ export async function processarLoteEtiquetas(
       if (SKUS_PRE_EMBALADOS[sku]) preEmbalados.push({ sku, quantidade: it.quantidade });
       else {
         paraTorres.push({ sku, quantidade: it.quantidade });
-        if (!SKU_MAP[sku]) {
+        if (!temTexto(sku)) {
           skusSemMapa.push(sku || "(vazio)");
-          skusSemMapaTodos.add(sku || "(vazio)");
+          if (sku && !skusSemMapaTodos.has(sku)) skusSemMapaTodos.set(sku, it.nome ?? "");
         }
       }
     }
@@ -806,7 +822,8 @@ export async function processarLoteEtiquetas(
     semRastreio,
     vinculadosPorNumero,
     pedidosSemEtiqueta: doPlanilha.filter((p) => !comEtiqueta.has(p.numeroPedido)).map((p) => p.numeroPedido),
-    skusSemMapa: Array.from(skusSemMapaTodos),
+    skusSemMapa: Array.from(skusSemMapaTodos.keys()),
+    skusSemMapaDetalhe: Array.from(skusSemMapaTodos, ([sku, nome]) => ({ sku, nome })),
   };
 }
 
