@@ -1,4 +1,5 @@
 import {
+  bigint,
   boolean,
   decimal,
   integer,
@@ -8,6 +9,7 @@ import {
   serial,
   text,
   timestamp,
+  unique,
   varchar,
 } from "drizzle-orm/pg-core";
 
@@ -16,7 +18,7 @@ export const roleEnum = pgEnum("role", ["user", "admin"]);
 export const perfilAcessoEnum = pgEnum("perfil_acesso", ["admin", "auxiliar", "freelance", "domestica"]);
 export const tipoSalarioEnum = pgEnum("tipo_salario", ["mensal", "semanal", "diario", "hora"]);
 export const tipoMovimentacaoEnum = pgEnum("tipo_movimentacao", ["entrada", "saida", "ajuste"]);
-export const plataformaEnum = pgEnum("plataforma", ["shopee", "tiktok", "outro"]);
+export const plataformaEnum = pgEnum("plataforma", ["shopee", "tiktok", "outro", "mercado_livre"]);
 export const statusPedidoEnum = pgEnum("status_pedido", [
   "em_separacao",
   "etiqueta_gerada",
@@ -711,3 +713,71 @@ export const mensagensShopeeChat = pgTable("mensagens_shopee_chat", {
 
 export type MensagemShopeeChat = typeof mensagensShopeeChat.$inferSelect;
 export type InsertMensagemShopeeChat = typeof mensagensShopeeChat.$inferInsert;
+
+// ─── CATÁLOGO SHOPEE (anúncios + variações) ───────────────────────────────────
+// 1 linha por anúncio (item_id) e 1 linha por variação (model_id). Anúncio sem
+// variação tem 1 linha em anuncio_variacoes com o model_id padrão da Shopee.
+// anuncio_variacoes.produtoId liga o SKU vendável ao produto físico
+// (custo/estoque/kit). Ver add-catalogo-shopee.sql.
+export const anunciosShopee = pgTable("anuncios_shopee", {
+  id: serial("id").primaryKey(),
+  itemId: bigint("itemId", { mode: "number" }).notNull().unique(),
+  plataforma: plataformaEnum("plataforma").default("shopee").notNull(),
+  nome: text("nome").notNull(),
+  skuPai: varchar("skuPai", { length: 100 }),
+  status: integer("status"),
+  statusTexto: varchar("statusTexto", { length: 30 }),
+  capaImagemId: varchar("capaImagemId", { length: 120 }),
+  capaUrl: text("capaUrl"),
+  precoMin: decimal("precoMin", { precision: 10, scale: 2 }),
+  precoMax: decimal("precoMax", { precision: 10, scale: 2 }),
+  precoVendaMin: decimal("precoVendaMin", { precision: 10, scale: 2 }),
+  precoVendaMax: decimal("precoVendaMax", { precision: 10, scale: 2 }),
+  temDesconto: boolean("temDesconto").default(false).notNull(),
+  descontoMaxPct: integer("descontoMaxPct"),
+  estoqueTotal: integer("estoqueTotal").default(0).notNull(),
+  vendidos: integer("vendidos").default(0).notNull(),
+  visualizacoes: integer("visualizacoes").default(0).notNull(),
+  curtidas: integer("curtidas").default(0).notNull(),
+  temVariacoes: boolean("temVariacoes").default(false).notNull(),
+  categoriaPath: jsonb("categoriaPath"),
+  criadoShopeeEm: timestamp("criadoShopeeEm"),
+  atualizadoShopeeEm: timestamp("atualizadoShopeeEm"),
+  dadosBrutos: jsonb("dadosBrutos"),
+  sincronizadoEm: timestamp("sincronizadoEm").defaultNow().notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+export type AnuncioShopee = typeof anunciosShopee.$inferSelect;
+export type InsertAnuncioShopee = typeof anunciosShopee.$inferInsert;
+
+export const anuncioVariacoes = pgTable(
+  "anuncio_variacoes",
+  {
+    id: serial("id").primaryKey(),
+    anuncioId: integer("anuncioId").notNull().references(() => anunciosShopee.id, { onDelete: "cascade" }),
+    itemId: bigint("itemId", { mode: "number" }).notNull(),
+    modelId: bigint("modelId", { mode: "number" }).default(0).notNull(),
+    nome: varchar("nome", { length: 255 }),
+    sku: varchar("sku", { length: 100 }),
+    tierIndex: jsonb("tierIndex"),
+    imagemId: varchar("imagemId", { length: 120 }),
+    imagemUrl: text("imagemUrl"),
+    precoOriginal: decimal("precoOriginal", { precision: 10, scale: 2 }),
+    precoPromocional: decimal("precoPromocional", { precision: 10, scale: 2 }),
+    estoqueDisponivel: integer("estoqueDisponivel").default(0).notNull(),
+    estoqueVendedor: integer("estoqueVendedor").default(0).notNull(),
+    vendidos: integer("vendidos").default(0).notNull(),
+    isDefault: boolean("isDefault").default(false).notNull(),
+    produtoId: integer("produtoId"),
+    ativo: boolean("ativo").default(true).notNull(),
+    sincronizadoEm: timestamp("sincronizadoEm").defaultNow().notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()).notNull(),
+  },
+  (t) => [unique("anuncio_variacoes_item_model_uq").on(t.itemId, t.modelId)],
+);
+
+export type AnuncioVariacao = typeof anuncioVariacoes.$inferSelect;
+export type InsertAnuncioVariacao = typeof anuncioVariacoes.$inferInsert;
