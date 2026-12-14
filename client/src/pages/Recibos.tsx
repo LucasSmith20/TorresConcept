@@ -143,7 +143,7 @@ export default function Recibos() {
     new Date(d).toLocaleDateString("pt-BR");
 
   return (
-    <TorresLayout>
+    <TorresLayout filtroLoja="compartilhado">
       <div className="p-6 space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">
