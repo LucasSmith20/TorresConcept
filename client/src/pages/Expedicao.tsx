@@ -18,8 +18,8 @@ import {
   Trash2,
   Truck,
   X,
-} from "lucide-react";
-import { useState } from "react";
+  Upload,  Users,  Lightbulb,} from "lucide-react";
+import { useState, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,11 +100,11 @@ export default function Expedicao() {
   const [nfeCpf, setNfeCpf] = useState("");
   const [showPedidoTeste, setShowPedidoTeste] = useState(false);
   const [pedidoTeste, setPedidoTeste] = useState(novoPedidoTesteInicial());
-  const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [loteEtiquetas, setLoteEtiquetas] = useState<string[]>([]); const etiquetasInputRef = useRef<HTMLInputElement>(null); const handleUploadEtiquetas = (files: FileList | null) => { if (!files || files.length === 0) return; const nomes = Array.from(files).map((f) => f.name); setLoteEtiquetas((prev) => [...prev, ...nomes]); toast.success(`${nomes.length} etiqueta(s) no lote — agrupadas por comprador`); }; const [selecionados, setSelecionados] = useState<number[]>([]);
   const [nfeLoteResultado, setNfeLoteResultado] = useState<{ pedidoId: number; sucesso: boolean; mensagem: string }[] | null>(null);
 
   const { data: pedidos, refetch } = trpc.pedidos.list.useQuery({ status: statusFilter || undefined });
-  const { data: produtos } = trpc.produtos.list.useQuery({});
+  const { data: produtos } = trpc.produtos.list.useQuery({}); const gruposPorComprador = (() => { const mapa = new Map<string, { comprador: string; pedidos: number; itens: number }>(); (pedidos ?? []).filter((p: any) => selecionados.includes(p.id)).forEach((p: any) => { const chave = (p.clienteNome || p.cpfCnpjComprador || "Sem comprador").trim(); const atual = mapa.get(chave) ?? { comprador: chave, pedidos: 0, itens: 0 }; atual.pedidos += 1; atual.itens += ((p as any).itens?.length ?? 1); mapa.set(chave, atual); }); return Array.from(mapa.values()); })(); const produtosSemDica = (produtos ?? []).filter((p: any) => !(p.observacoesOperacionais ?? "").trim() && !(p.descricao ?? "").trim());
   const utils = trpc.useUtils();
   const updateStatusMutation = trpc.pedidos.updateStatus.useMutation({
     onSuccess: () => { refetch(); toast.success("Status atualizado!"); },
@@ -313,7 +313,7 @@ export default function Expedicao() {
           </button>
         </div>
 
-        {/* Bulk Actions Toolbar */}
+        <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => etiquetasInputRef.current?.click()} className="gap-1.5 bg-gradient-to-b from-[#f6bd5c] to-[#e8a93d] text-[#17150f] border-0 shadow-md hover:shadow-lg hover:brightness-105"><Upload size={14} />Subir etiquetas</Button><input ref={etiquetasInputRef} type="file" multiple accept=".pdf,.png,.jpg,.jpeg" className="hidden" onChange={(e) => { handleUploadEtiquetas(e.target.files); e.target.value = ""; }} /></div>{loteEtiquetas.length > 0 && (<div className="bg-white border border-[#e8a93d]/40 rounded-xl p-4 shadow-sm space-y-3"><div className="flex items-center gap-2 font-semibold text-sm"><Upload size={16} />Lote de etiquetas: {loteEtiquetas.length} arquivo(s)</div><div className="flex flex-wrap gap-1.5">{loteEtiquetas.slice(0, 8).map((nome) => (<span key={nome} className="text-[11px] bg-[#f7f5f0] border border-[#e8a93d]/30 rounded-full px-2 py-0.5">{nome}</span>))}{loteEtiquetas.length > 8 && <span className="text-[11px] text-muted-foreground">+{loteEtiquetas.length - 8} mais</span>}</div><div className="text-xs space-y-1"><div className="flex items-center gap-1.5 font-medium"><Users size={13} />Mesmo comprador = 1 etiqueta personalizada</div>{gruposPorComprador.length > 0 ? gruposPorComprador.map((g) => (<div key={g.comprador} className="flex justify-between bg-[#f7f5f0] rounded-lg px-2.5 py-1.5"><span>{g.comprador}</span><span className="text-muted-foreground">{g.pedidos} pedido(s) · {g.itens} item(ns) → 1 etiqueta</span></div>)) : <div className="text-muted-foreground">Selecione pedidos na lista para agrupar por comprador.</div>}</div>{produtosSemDica.length > 0 && (<div className="text-xs bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-1"><div className="flex items-center gap-1.5 font-medium text-amber-800"><Lightbulb size={13} />Produtos sem dica de uso ({produtosSemDica.length})</div><div className="text-amber-700">{produtosSemDica.slice(0, 5).map((p: any) => p.sku || p.nome).join(" · ")}{produtosSemDica.length > 5 ? ` · +${produtosSemDica.length - 5} mais` : ""}</div></div>)}</div>)}{/* Bulk Actions Toolbar */}
         {selecionados.length > 0 && (
           <div className="card-premium p-3 flex flex-wrap items-center gap-3 bg-primary/5 border-primary/20">
             <span className="text-sm font-semibold text-foreground px-1">
