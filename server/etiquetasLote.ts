@@ -33,6 +33,30 @@ function erroTabela(e: unknown): never {
   throw e;
 }
 
+
+type Db = Awaited<ReturnType<typeof db>>;
+type StatusPedido = (typeof pedidos.status._.data);
+/** Muda o status só dos pedidos que estão em um dos status de origem. Falha aqui não derruba o lote. */
+async function mudarStatus(d: Db, ids: number[], para: string, de: string[], avisos: Set<string>) {
+  const executar = (deLista: string[]) =>
+    d
+      .update(pedidos)
+      .set({ status: para as StatusPedido, updatedAt: new Date() })
+      .where(and(inArray(pedidos.id, ids), inArray(pedidos.status, deLista as StatusPedido[])));
+  try {
+    await executar(de);
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e) + String((e as { cause?: Error })?.cause?.message ?? "");
+    if (msg.includes("etiqueta_gerada") || msg.includes("invalid input value for enum")) {
+      avisos.add("Status 'Etiqueta Gerada' ainda não existe no banco: rode o arquivo add-status-etiqueta-gerada.sql no Supabase.");
+      // sem o status novo no banco, ainda marca "Etiqueta Impressa" para quem está em separação
+      if (para !== "etiqueta_gerada") await executar(de.filter((x) => x !== "etiqueta_gerada")).catch(() => undefined);
+    } else {
+      avisos.add(`Não foi possível mudar o status: ${msg.slice(0, 150)}`);
+    }
+  }
+}
+
 const itemSchema = z.object({
   sku: z.string().max(100).default(""),
   quantidade: z.number().int().min(1).max(999).default(1),
@@ -42,18 +66,25 @@ const itemSchema = z.object({
 export const etiquetasLoteProcedures = {
   /** Pedidos do sistema cujo rastreio bate com o da etiqueta (exato ou prefixo, nos dois sentidos). */
   buscarParaEtiquetas: protectedProcedure
-    .input(z.object({ rastreios: z.array(z.string().min(5).max(60)).min(1).max(200) }))
+    .input(
+      z.object({
+        rastreios: z.array(z.string().min(5).max(60)).max(200).optional(),
+        numeros: z.array(z.string().min(5).max(100)).max(200).optional(),
+      })
+    )
     .mutation(async ({ input }) => {
       const d = await db();
-      const conds = input.rastreios.flatMap((r) => [
-        like(pedidos.numeroRastreio, `${r}%`),
-        sql`${r} like ${pedidos.numeroRastreio} || '%'`,
-      ]);
-      const achados = await d
-        .select()
-        .from(pedidos)
-        .where(and(sql`coalesce(${pedidos.numeroRastreio}, '') <> ''`, or(...conds)))
-        .limit(400);
+      const rastreios = input.rastreios ?? [];
+      const numeros = input.numeros ?? [];
+      if (!rastreios.length && !numeros.length) return [];
+      const conds = [
+        ...(numeros.length ? [inArray(pedidos.numeroPedido, numeros)] : []),
+        ...rastreios.flatMap((r) => [
+          and(sql`coalesce(${pedidos.numeroRastreio}, '') <> ''`, like(pedidos.numeroRastreio, `${r}%`)),
+          and(sql`coalesce(${pedidos.numeroRastreio}, '') <> ''`, sql`${r} like ${pedidos.numeroRastreio} || '%'`),
+        ]),
+      ];
+      const achados = await d.select().from(pedidos).where(or(...conds)).limit(400);
       if (achados.length === 0) return [];
       const itens = await d.select().from(itensPedido).where(inArray(itensPedido.pedidoId, achados.map((p) => p.id)));
       return achados.map((p) => ({
@@ -106,6 +137,7 @@ export const etiquetasLoteProcedures = {
       const criados: string[] = [];
       const jaImpressos: string[] = [];
       const erros: { numeroPedido: string; erro: string }[] = [];
+      const avisos = new Set<string>();
 
       for (const it of input.itens) {
         try {
@@ -120,10 +152,16 @@ export const etiquetasLoteProcedures = {
               jaImpressos.push(it.numeroPedido);
               continue;
             }
+            // grava o rastreio da etiqueta no pedido (amarração pedido ↔ rastreio) e o nome do cliente, se faltar
             const dados: Record<string, unknown> = {};
             if (it.numeroRastreio) dados.numeroRastreio = it.numeroRastreio;
             if (it.clienteNome && !existente.clienteNome) dados.clienteNome = it.clienteNome;
             if (Object.keys(dados).length) await d.update(pedidos).set(dados).where(eq(pedidos.id, pedidoId));
+            if (it.itens.length && !(await d.select({ id: itensPedido.id }).from(itensPedido).where(eq(itensPedido.pedidoId, pedidoId)).limit(1)).length) {
+              await d.insert(itensPedido).values(
+                it.itens.map((i) => ({ pedidoId, skuAnuncio: i.sku || null, nomeProduto: i.nome?.slice(0, 255) || i.sku || null, quantidade: i.quantidade }))
+              );
+            }
           } else {
             const [novo] = await d
               .insert(pedidos)
@@ -151,6 +189,8 @@ export const etiquetasLoteProcedures = {
           const { key, url } = await storagePut(`etiquetas/pedidos/${it.numeroPedido}.pdf`, pdf, "application/pdf");
           // a chave do storage fica em etiquetaNomeArquivo: é por ela que a impressão busca o PDF
           await anexarEtiquetaAoPedido(pedidoId, url, key, loteId);
+          // status: Em Separação / Não pago → Etiqueta Gerada (não mexe em pedido já adiante no fluxo)
+          await mudarStatus(d, [pedidoId], "etiqueta_gerada", ["em_separacao", "nao_pago"], avisos);
           salvos.push(it.numeroPedido);
         } catch (e) {
           if (e instanceof TRPCError) throw e;
@@ -158,7 +198,7 @@ export const etiquetasLoteProcedures = {
         }
       }
 
-      return { loteId, salvos, criados, jaImpressos, erros };
+      return { loteId, salvos, criados, jaImpressos, erros, avisos: Array.from(avisos) };
     }),
 
   /** Situação de impressão das etiquetas (para a tela de Expedição). */
@@ -201,7 +241,7 @@ export const etiquetasLoteProcedures = {
       const lista = await d.select().from(pedidos).where(inArray(pedidos.id, input.pedidoIds));
       const comEtiqueta = lista.filter((p) => p.etiquetaUrl);
       const semEtiqueta = lista.filter((p) => !p.etiquetaUrl).map((p) => p.numeroPedido);
-      if (comEtiqueta.length === 0) return { pdfBase64: null, impressos: [], bloqueados: [], semEtiqueta, erros: [] };
+      if (comEtiqueta.length === 0) return { pdfBase64: null, impressos: [], bloqueados: [], semEtiqueta, erros: [], avisos: [] as string[] };
 
       let liberados: number[];
       const bloqueados: { numeroPedido: string; impressaEm: Date | null }[] = [];
@@ -258,7 +298,12 @@ export const etiquetasLoteProcedures = {
         }
       }
 
+      // status: → Etiqueta Impressa (só quem ainda não passou dessa etapa)
+      const avisos = new Set<string>();
+      const idsImpressos = comEtiqueta.filter((p) => impressos.includes(p.numeroPedido)).map((p) => p.id);
+      if (idsImpressos.length) await mudarStatus(d, idsImpressos, "etiqueta_impressa", ["em_separacao", "nao_pago", "etiqueta_gerada"], avisos);
+
       const pdfBase64 = impressos.length ? Buffer.from(await final.save()).toString("base64") : null;
-      return { pdfBase64, impressos, bloqueados, semEtiqueta, erros };
+      return { pdfBase64, impressos, bloqueados, semEtiqueta, erros, avisos: Array.from(avisos) };
     }),
 };

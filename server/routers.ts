@@ -331,7 +331,7 @@ const pedidosRouter = router({ ...etiquetasLoteProcedures, anexarEtiquetaLote: p
     .input(
       z.object({
         id: z.number(),
-        status: z.enum(["em_separacao", "separado", "embalado", "etiqueta_impressa", "despachado"]),
+        status: z.enum(["em_separacao", "etiqueta_gerada", "etiqueta_impressa", "separado", "embalado", "despachado"]),
       })
     )
     .mutation(async ({ input, ctx }) => {
