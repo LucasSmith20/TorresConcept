@@ -220,8 +220,8 @@ export default function Integracoes() {
   const pendentes = integracoes?.filter((i) => i.status === "pendente").length ?? 0;
 
   return (
-    <TorresLayout title="Integrações" subtitle="Marketplaces, ERPs, logística e webhooks conectados">
-      <div className="space-y-6">
+    <TorresLayout filtroLoja="compartilhado" title="Integrações" subtitle="Marketplaces, ERPs, logística e webhooks conectados">
+      <div className="space-y-6"><div className="grid gap-4 md:grid-cols-2"><div className="card-premium p-5 flex items-center justify-between gap-3"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{background:"#FFE600"}}><Store size={18} className="text-[#2D3277]"/></div><div><p className="text-sm font-semibold text-foreground">Mercado Livre</p><p className="text-[11px] text-muted-foreground">Vendas e pedidos do marketplace</p></div></div><span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">em breve</span></div><div className="card-premium p-5 flex items-center justify-between gap-3"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-lg bg-black flex items-center justify-center shrink-0"><Store size={18} className="text-white"/></div><div><p className="text-sm font-semibold text-foreground">TikTok Shop</p><p className="text-[11px] text-muted-foreground">Vendas e pedidos do marketplace</p></div></div><span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">em breve</span></div></div>
         {/* Header */}
         <div className="flex items-center justify-between">
           <div />
