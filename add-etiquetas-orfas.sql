@@ -14,3 +14,4 @@ create table if not exists public.etiquetas_orfas (
   "vinculadaEm" timestamp
 );
 alter table public.etiquetas_orfas enable row level security;
+-- deploy orfas 2026-12-14
