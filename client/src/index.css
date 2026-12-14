@@ -197,6 +197,9 @@
   .status-em_separacao { @apply bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200; }
   .status-separado { @apply bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200; }
   .status-embalado { @apply bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200; }
+  .status-etiqueta_gerada { @apply bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200; }
+  .status-nao_pago { @apply bg-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-200; }
+  .status-cancelado { @apply bg-red-50 text-red-700 ring-1 ring-inset ring-red-200; }
   .status-etiqueta_impressa { @apply bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200; }
   .status-despachado { @apply bg-green-50 text-green-700 ring-1 ring-inset ring-green-200; }
 }
