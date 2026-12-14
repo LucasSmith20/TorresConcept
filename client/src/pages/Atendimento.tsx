@@ -1,10 +1,10 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";import { usePlataforma, infoPlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { RefreshCw, Send, Bot, User, Inbox, MessageSquare } from "lucide-react";
+import { RefreshCw, Send, Bot, User, Inbox, MessageSquare, Store } from "lucide-react";
 
 const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
   aguardando_bot: { label: "Processando", className: "bg-blue-100 text-blue-700" },
@@ -19,7 +19,7 @@ function formatarHora(data: string | Date | null | undefined) {
 }
 
 export default function Atendimento() {
-  const [conversaSelecionada, setConversaSelecionada] = useState<string | null>(null);
+  const [plataforma] = usePlataforma();const [conversaSelecionada, setConversaSelecionada] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<"aguardando_humano" | "todas">("aguardando_humano");
   const [texto, setTexto] = useState("");
 
@@ -53,7 +53,7 @@ export default function Atendimento() {
 
   const conversaAtual = conversas?.find((c) => c.conversationId === conversaSelecionada);
 
-  const handleEnviar = () => {
+  if (plataforma === "mercado_livre" || plataforma === "tiktok") { return (<TorresLayout title="Atendimento" subtitle="Chat com compradores da loja"><div className="rounded-3xl border border-[#e9e2cf] bg-white p-10 text-center shadow-sm"><div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-700"><Store size={28}/></div><h2 className="font-serif text-xl font-semibold text-foreground">Nenhuma loja conectada ainda</h2><p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">A {infoPlataforma(plataforma).label} ainda não está conectada. Conecte a loja em Integrações para atender os compradores aqui.</p><a href="/integracoes" className="mt-6 inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-[#f6bd5c] via-[#e8a33d] to-[#dd7f1d] px-5 py-2.5 text-sm font-semibold text-[#17150f] shadow-sm transition hover:opacity-90">Conectar em Integrações</a></div></TorresLayout>); }const handleEnviar = () => {
     if (!conversaSelecionada || !texto.trim()) return;
     responderMutation.mutate({ conversationId: conversaSelecionada, texto: texto.trim() });
   };
