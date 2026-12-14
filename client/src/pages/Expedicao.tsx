@@ -347,7 +347,7 @@ export default function Expedicao() {
               className="gap-1.5"
             >
               {gerarCustomLoteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Layers size={14} />}
-              Gerar Nossas Etiquetas</Button><Button size="sm" variant="outline" disabled={registrarComandoMutation.isPending} onClick={() => registrarComandoMutation.mutate({ comando: "gerar_notas_pendentes" })} className="gap-1.5">{registrarComandoMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Receipt size={14} />}Pedir nota + etiqueta pro Smith</Button><Button size="sm" variant="outline" className="gap-1.5">
+              Gerar Nossas Etiquetas</Button><Button size="sm" variant="outline" disabled={registrarComandoMutation.isPending} onClick={() => registrarComandoMutation.mutate({ comando: "gerar_notas_pendentes" })} className="gap-1.5 bg-gradient-to-b from-[#f6bd5c] to-[#e8a93d] text-[#17150f] border-0 shadow-md hover:shadow-lg hover:brightness-105">{registrarComandoMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Receipt size={14} />}Pedir nota + etiqueta pro Smith</Button><Button size="sm" variant="outline" className="gap-1.5">
             </Button>
             <button
               onClick={() => { setSelecionados([]); setNfeLoteResultado(null); }}
