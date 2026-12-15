@@ -189,15 +189,19 @@ export type Pedido = typeof pedidos.$inferSelect;
 export type InsertPedido = typeof pedidos.$inferInsert;
 
 // ─── ITENS DO PEDIDO ──────────────────────────────────────────────────────────
-export const itensPedido = pgTable("itens_pedido", {
-  id: serial("id").primaryKey(),
-  pedidoId: integer("pedidoId").notNull(),
-  produtoId: integer("produtoId"),
-  skuAnuncio: varchar("skuAnuncio", { length: 100 }),
-  nomeProduto: varchar("nomeProduto", { length: 255 }),
-  quantidade: integer("quantidade").default(1).notNull(),
-  precoUnitario: decimal("precoUnitario", { precision: 10, scale: 2 }),
-});
+export const itensPedido = pgTable(
+  "itens_pedido",
+  {
+    id: serial("id").primaryKey(),
+    pedidoId: integer("pedidoId").notNull(),
+    produtoId: integer("produtoId"),
+    skuAnuncio: varchar("skuAnuncio", { length: 100 }),
+    nomeProduto: varchar("nomeProduto", { length: 255 }),
+    quantidade: integer("quantidade").default(1).notNull(),
+    precoUnitario: decimal("precoUnitario", { precision: 10, scale: 2 }),
+  },
+  (t) => [unique("itens_pedido_pedido_sku_uq").on(t.pedidoId, t.skuAnuncio)]
+);
 
 export type ItemPedido = typeof itensPedido.$inferSelect;
 export type InsertItemPedido = typeof itensPedido.$inferInsert;
