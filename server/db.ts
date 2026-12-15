@@ -571,7 +571,7 @@ export async function createPedidoManual(data: {
     dadosExtras: data.dadosExtras,
     skuPrincipal, }).onConflictDoUpdate({ target: pedidos.numeroPedido, set: { clienteNome: data.clienteNome, plataforma: data.plataforma, observacoes: data.observacoes, dadosExtras: data.dadosExtras, skuPrincipal } }).returning({ id: pedidos.id });
   const insertId = pedidoCriado?.id ?? 0;
-  if (!insertId) throw new Error("Falha ao criar pedido manual (id não retornado));
+  if (!insertId) throw new Error("Falha ao criar pedido manual (id não retornado)");
   for (const item of data.itens) {
     await db.insert(itensPedido).values({
       pedidoId: insertId,
