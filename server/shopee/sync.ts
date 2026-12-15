@@ -3,6 +3,7 @@ import {
   createItemPedido,
   createPedido,
   getPedidoByNumeroPedido,
+  atualizarPedidoDaSincronizacao,
   getProdutoByCodigoInterno,
   upsertAnuncioShopee,
   upsertAnuncioVariacao,
@@ -149,7 +150,7 @@ export async function syncProdutosShopee(shopId: string) {
     });
     const extraPorItem = new Map((extra.response?.item_list ?? []).map((e) => [e.item_id, e]));
 
-        const itensLote = base.response?.item_list ?? [];
+    const itensLote = base.response?.item_list ?? [];
     const processarItem = async (item: ShopeeItemBase) => {
       const capaId = item.image?.image_id_list?.[0] ?? null;
       const ex = extraPorItem.get(item.item_id);
@@ -253,12 +254,12 @@ export async function syncProdutosShopee(shopId: string) {
           variacoes += 1;
         }
       }
-      };
+    };
     for (let k = 0; k < itensLote.length; k += 20) {
       await Promise.all(itensLote.slice(k, k + 20).map(processarItem));
     }
   }
-  
+
   const vinculo = await vincularVariacoesAProdutos();
   novos = vinculo.produtosCriados;
   atualizados = itemIds.length;
@@ -279,90 +280,142 @@ export async function syncPedidosShopee(shopId: string) {
   const now = Math.floor(Date.now() / 1000);
   const quinzeDiasAtras = now - 15 * 24 * 60 * 60;
 
-  const listResp = await callShopApi<{
-    response?: { order_list?: { order_sn: string }[] };
-    error?: string;
-    message?: string;
-  }>("/api/v2/order/get_order_list", shopId, loja.accessToken, {
-    query: {
-      time_range_field: "create_time",
-      time_from: quinzeDiasAtras,
-      time_to: now,
-      page_size: 50,
-    },
-  });
-
-  if (listResp.error) {
-    throw new Error(`Shopee order.get_order_list: ${listResp.message ?? listResp.error}`);
+  // 1) Lista paginada por create_time E por update_time (a segunda pega
+  // mudanças de status/rastreio de pedidos criados antes da janela).
+  const snsSet = new Set<string>();
+  for (const campo of ["create_time", "update_time"] as const) {
+    let cursor = "";
+    for (let guarda = 0; guarda < 40; guarda++) {
+      const listResp = await callShopApi<{
+        response?: { order_list?: { order_sn: string }[]; more?: boolean; next_cursor?: string };
+        error?: string;
+        message?: string;
+      }>("/api/v2/order/get_order_list", shopId, loja.accessToken, {
+        query: {
+          time_range_field: campo,
+          time_from: quinzeDiasAtras,
+          time_to: now,
+          page_size: 100,
+          ...(cursor ? { cursor } : {}),
+        },
+      });
+      if (listResp.error) {
+        throw new Error(`Shopee order.get_order_list: ${listResp.message ?? listResp.error}`);
+      }
+      for (const o of listResp.response?.order_list ?? []) snsSet.add(o.order_sn);
+      if (!listResp.response?.more || !listResp.response?.next_cursor) break;
+      cursor = listResp.response.next_cursor;
+    }
   }
+  const orderSns = [...snsSet];
 
-  const orderSns = (listResp.response?.order_list ?? []).map((o) => o.order_sn);
   if (orderSns.length === 0) {
     await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
-    return { processados: 0, novos: 0, ignorados: 0 };
+    return { processados: 0, novos: 0, atualizados: 0, ignorados: 0 };
   }
 
-  // Campos extras pedidos especificamente para conseguir emitir NF-e depois:
-  // valor total pago, frete e CPF do comprador (obrigatorio para a nota).
-  // Nomes de campo do "invoice_data"/"buyer_cpf_id" seguem a doc publica da
-  // Shopee para o Brasil — vale confirmar contra a resposta real da sua loja
-  // na primeira sincronizacao (Registo de Sincronizacoes mostra o log).
-  const detailResp = await callShopApi<{
-    response?: {
-      order_list?: {
-        order_sn: string;
-        total_amount?: number | string;
-        actual_shipping_fee?: number | string;
-        estimated_shipping_fee?: number | string;
-        buyer_cpf_id?: string;
-        buyer_username?: string;
-        buyer_user_id?: number;
-        invoice_data?: { number?: string; tax_id?: string };
-        recipient_address?: {
-          name?: string;
-          phone?: string;
-          full_address?: string;
-          district?: string;
-          city?: string;
-          state?: string;
-          zipcode?: string;
-        };
-        item_list?: {
-          item_id?: number;
-          item_name?: string;
-          item_sku?: string;
-          model_sku?: string;
-          model_name?: string;
-          model_quantity_purchased?: number;
-          model_discounted_price?: number;
-          model_original_price?: number;
-        }[];
-      }[];
+  type OrderDetail = {
+    order_sn: string;
+    order_status?: string;
+    total_amount?: number | string;
+    actual_shipping_fee?: number | string;
+    estimated_shipping_fee?: number | string;
+    buyer_cpf_id?: string;
+    buyer_username?: string;
+    buyer_user_id?: number;
+    invoice_data?: { number?: string; tax_id?: string };
+    package_list?: { package_number?: string }[];
+    recipient_address?: {
+      name?: string;
+      phone?: string;
+      full_address?: string;
+      district?: string;
+      city?: string;
+      state?: string;
+      zipcode?: string;
     };
-    error?: string;
-    message?: string;
-  }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
-    query: {
-      order_sn_list: orderSns.join(","),
-      response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data,buyer_username,buyer_user_id",
-    },
-  });
+    item_list?: {
+      item_id?: number;
+      item_name?: string;
+      item_sku?: string;
+      model_sku?: string;
+      model_name?: string;
+      model_quantity_purchased?: number;
+      model_discounted_price?: number;
+      model_original_price?: number;
+    }[];
+  };
 
-  if (detailResp.error) {
-    throw new Error(`Shopee order.get_order_detail: ${detailResp.message ?? detailResp.error}`);
-  }
+  const mapearStatus = (shopeeStatus: string | undefined, statusLocalAtual: string): typeof pedidos_status_ok | null => {
+    switch (shopeeStatus) {
+      case "CANCELLED":
+        return "cancelado";
+      case "UNPAID":
+        return statusLocalAtual === "em_separacao" ? "nao_pago" : null;
+      case "SHIPPED":
+      case "TO_CONFIRM_RECEIVE":
+      case "COMPLETED":
+        return statusLocalAtual === "despachado" || statusLocalAtual === "cancelado" ? null : "despachado";
+      default:
+        return null;
+    }
+  };
+  type pedidos_status_ok = "em_separacao" | "etiqueta_gerada" | "etiqueta_impressa" | "separado" | "embalado" | "despachado" | "cancelado" | "nao_pago";
 
   let novos = 0;
+  let atualizados = 0;
   let ignorados = 0;
 
-  for (const order of detailResp.response?.order_list ?? []) {
+  const buscarRastreio = async (order: OrderDetail): Promise<string | undefined> => {
+    const pkg = order.package_list?.[0]?.package_number;
+    try {
+      const tr = await callShopApi<{ response?: { tracking_number?: string } }>(
+        "/api/v2/logistics/get_tracking_number",
+        shopId,
+        loja.accessToken,
+        { query: { order_sn: order.order_sn, ...(pkg ? { package_number: pkg } : {}) } }
+      );
+      return tr.response?.tracking_number || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const processarPedido = async (order: OrderDetail) => {
+    const cpfCnpjComprador = order.invoice_data?.number || order.invoice_data?.tax_id || order.buyer_cpf_id || undefined;
     const existente = await getPedidoByNumeroPedido(order.order_sn);
+
     if (existente) {
-      ignorados += 1;
-      continue;
+      const novoStatus = mapearStatus(order.order_status, existente.status);
+      const extrasAntigos = (existente.dadosExtras ?? {}) as Record<string, unknown>;
+      const nfeAntiga = (extrasAntigos.nfe ?? {}) as Record<string, unknown>;
+      const precisaRastreio =
+        !existente.numeroRastreio &&
+        (order.order_status === "SHIPPED" || order.order_status === "TO_CONFIRM_RECEIVE" || order.order_status === "COMPLETED");
+      const rastreio = precisaRastreio ? await buscarRastreio(order) : undefined;
+      const extrasNovos: Record<string, unknown> = {
+        ...extrasAntigos,
+        shopId,
+        buyerUsername: order.buyer_username ?? extrasAntigos.buyerUsername,
+        buyerUserId: order.buyer_user_id ?? extrasAntigos.buyerUserId,
+        shopeeStatus: order.order_status,
+        nfe: { ...nfeAntiga, ...(cpfCnpjComprador && !nfeAntiga.cpfCnpjComprador ? { cpfCnpjComprador } : {}) },
+      };
+      if (novoStatus || rastreio) {
+        await atualizarPedidoDaSincronizacao(order.order_sn, {
+          ...(novoStatus ? { status: novoStatus } : {}),
+          ...(novoStatus === "despachado" && !existente.dataDespacho ? { dataDespacho: new Date() } : {}),
+          ...(rastreio ? { numeroRastreio: rastreio } : {}),
+          dadosExtras: extrasNovos,
+        });
+        atualizados += 1;
+      } else {
+        await atualizarPedidoDaSincronizacao(order.order_sn, { dadosExtras: extrasNovos });
+        ignorados += 1;
+      }
+      return;
     }
 
-    const cpfCnpjComprador = order.invoice_data?.number || order.invoice_data?.tax_id || order.buyer_cpf_id || undefined;
     const nfeExtras: NfeDadosExtras = {
       cpfCnpjComprador,
       cep: order.recipient_address?.zipcode,
@@ -373,24 +426,25 @@ export async function syncPedidosShopee(shopId: string) {
       valorTotalPago: order.total_amount !== undefined ? Number(order.total_amount) : undefined,
       valorFrete: order.actual_shipping_fee !== undefined ? Number(order.actual_shipping_fee) : undefined,
     };
+    const statusInicial = mapearStatus(order.order_status, "em_separacao") ?? "em_separacao";
+    const rastreioNovo =
+      statusInicial === "despachado" ? await buscarRastreio(order) : undefined;
 
     await createPedido({
       numeroPedido: order.order_sn,
       clienteNome: order.recipient_address?.name,
       clienteEndereco: order.recipient_address?.full_address,
       plataforma: "shopee",
-      status: "em_separacao",
+      status: statusInicial,
+      ...(rastreioNovo ? { numeroRastreio: rastreioNovo } : {}),
+      ...(statusInicial === "despachado" ? { dataDespacho: new Date() } : {}),
       skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
-      // shopId e buyerUsername ficam salvos aqui (não há colunas dedicadas em
-      // `pedidos`): shopId agrupa pedidos por loja para gerar etiquetas via
-      // API; buyerUsername liga o pedido à conversa de chat do comprador.
-      dadosExtras: { nfe: nfeExtras, shopId, buyerUsername: order.buyer_username, buyerUserId: order.buyer_user_id },
+      dadosExtras: { nfe: nfeExtras, shopId, buyerUsername: order.buyer_username, buyerUserId: order.buyer_user_id, shopeeStatus: order.order_status },
     });
 
     const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
     if (pedidoCriado) {
       for (const item of order.item_list ?? []) {
-        // SKU da variação tem prioridade (é o SKU vendável); o do anúncio é o "pai".
         const skuVendido = item.model_sku || item.item_sku || undefined;
         const produto =
           (skuVendido ? await getProdutoBySku(skuVendido) : undefined) ??
@@ -409,12 +463,33 @@ export async function syncPedidosShopee(shopId: string) {
         });
       }
     }
-
     novos += 1;
+  };
+
+  // 2) Detalhes em lotes de 50, processando 10 pedidos por vez
+  for (let i = 0; i < orderSns.length; i += 50) {
+    const lote = orderSns.slice(i, i + 50);
+    const detailResp = await callShopApi<{
+      response?: { order_list?: OrderDetail[] };
+      error?: string;
+      message?: string;
+    }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
+      query: {
+        order_sn_list: lote.join(","),
+        response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data,buyer_username,buyer_user_id,package_list",
+      },
+    });
+    if (detailResp.error) {
+      throw new Error(`Shopee order.get_order_detail: ${detailResp.message ?? detailResp.error}`);
+    }
+    const pedidosLote = detailResp.response?.order_list ?? [];
+    for (let k = 0; k < pedidosLote.length; k += 10) {
+      await Promise.all(pedidosLote.slice(k, k + 10).map(processarPedido));
+    }
   }
 
   await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
-  return { processados: orderSns.length, novos, ignorados };
+  return { processados: orderSns.length, novos, atualizados, ignorados };
 }
 
 /**
