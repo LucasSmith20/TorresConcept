@@ -563,14 +563,15 @@ export async function createPedidoManual(data: {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
   const skuPrincipal = data.itens[0]?.skuAnuncio;
-  const result = await db.insert(pedidos).values({
+  const [pedidoCriado] = await db.insert(pedidos).values({
     numeroPedido: data.numeroPedido,
     clienteNome: data.clienteNome,
     plataforma: data.plataforma,
     observacoes: data.observacoes,
     dadosExtras: data.dadosExtras,
-    skuPrincipal, }).onConflictDoUpdate({ target: pedidos.numeroPedido, set: { clienteNome: data.clienteNome, plataforma: data.plataforma, observacoes: data.observacoes, dadosExtras: data.dadosExtras, skuPrincipal } });
-  const insertId = (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+    skuPrincipal, }).onConflictDoUpdate({ target: pedidos.numeroPedido, set: { clienteNome: data.clienteNome, plataforma: data.plataforma, observacoes: data.observacoes, dadosExtras: data.dadosExtras, skuPrincipal } }).returning({ id: pedidos.id });
+  const insertId = pedidoCriado?.id ?? 0;
+  if (!insertId) throw new Error("Falha ao criar pedido manual (id não retornado));
   for (const item of data.itens) {
     await db.insert(itensPedido).values({
       pedidoId: insertId,
@@ -615,8 +616,8 @@ export async function getLotesEtiquetas() {
 export async function createLoteEtiqueta(data: InsertLoteEtiqueta) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  const result = await db.insert(lotesEtiquetas).values(data);
-  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+  const [loteCriado] = await db.insert(lotesEtiquetas).values(data).returning({ id: lotesEtiquetas.id });
+  return loteCriado?.id ?? 0;
 }
 
 export async function updateLoteEtiqueta(id: number, data: Partial<InsertLoteEtiqueta>) {
@@ -1356,8 +1357,8 @@ export async function upsertShopeeLoja(data: InsertShopeeLoja) {
       .where(eq(shopeeLojas.shopId, data.shopId));
     return existing.id;
   }
-  const result = await db.insert(shopeeLojas).values(data);
-  return (result as unknown as { insertId: number }[])[0]?.insertId ?? 0;
+  const [lojaCriada] = await db.insert(shopeeLojas).values(data).returning({ id: shopeeLojas.id });
+  return lojaCriada?.id ?? 0;
 }
 
 export async function updateShopeeLojaTokens(
