@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -585,6 +585,25 @@ export async function createPedidoManual(data: {
   return insertId;
 }
 
+export async function getPedidosParaAtualizarShopee(limite = 300) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select()
+    .from(pedidos)
+    .where(
+      and(
+        eq(pedidos.plataforma, "shopee"),
+        or(
+          inArray(pedidos.status, ["em_separacao", "etiqueta_gerada", "etiqueta_impressa", "separado", "embalado"]),
+          and(eq(pedidos.status, "despachado"), isNull(pedidos.numeroRastreio))
+        )
+      )
+    )
+    .orderBy(asc(pedidos.updatedAt))
+    .limit(limite);
+}
+
 export async function atualizarPedidoDaSincronizacao(
   numeroPedido: string,
   campos: { status?: typeof pedidos.status._.data; numeroRastreio?: string; dataDespacho?: Date; dadosExtras?: Record<string, unknown> }
@@ -612,7 +631,11 @@ export async function getItensPedido(pedidoId: number) {
 export async function createItemPedido(data: InsertItemPedido) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  await db.insert(itensPedido).values(data);
+  // Idempotente: o mesmo pedido nunca guarda o mesmo SKU duas vezes
+  // (unique pedidoId+skuAnuncio; SKU nulo não conflita no Postgres).
+  await db.insert(itensPedido).values(data).onConflictDoNothing({
+    target: [itensPedido.pedidoId, itensPedido.skuAnuncio],
+  });
 }
 
 // ─── LOTES DE ETIQUETAS ───────────────────────────────────────────────────────
