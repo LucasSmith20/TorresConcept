@@ -585,6 +585,15 @@ export async function createPedidoManual(data: {
   return insertId;
 }
 
+export async function atualizarPedidoDaSincronizacao(
+  numeroPedido: string,
+  campos: { status?: typeof pedidos.status._.data; numeroRastreio?: string; dataDespacho?: Date; dadosExtras?: Record<string, unknown> }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  await db.update(pedidos).set({ ...campos, updatedAt: new Date() }).where(eq(pedidos.numeroPedido, numeroPedido));
+}
+
 export async function updatePedidoStatus(id: number, status: typeof pedidos.status._.data, usuarioId: number) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");

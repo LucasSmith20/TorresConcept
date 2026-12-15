@@ -1424,7 +1424,7 @@ const integracoesRouter = router({
             integracaoId: integracao.id,
             evento: `Sincronização de pedidos (loja ${input.shopId})`,
             status: "sucesso",
-            mensagem: `${result.novos} novo(s), ${result.ignorados} já existente(s) de ${result.processados} pedido(s).`,
+            mensagem: `${result.novos} novo(s), ${result.atualizados ?? 0} atualizado(s), ${result.ignorados} sem mudança de ${result.processados} pedido(s).`,
             registrosProcessados: result.processados,
           });
           return result;
