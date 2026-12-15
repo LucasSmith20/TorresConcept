@@ -149,7 +149,8 @@ export async function syncProdutosShopee(shopId: string) {
     });
     const extraPorItem = new Map((extra.response?.item_list ?? []).map((e) => [e.item_id, e]));
 
-    for (const item of base.response?.item_list ?? []) {
+        const itensLote = base.response?.item_list ?? [];
+    const processarItem = async (item: ShopeeItemBase) => {
       const capaId = item.image?.image_id_list?.[0] ?? null;
       const ex = extraPorItem.get(item.item_id);
       let models: ShopeeModel[] = [];
@@ -252,9 +253,12 @@ export async function syncProdutosShopee(shopId: string) {
           variacoes += 1;
         }
       }
+      };
+    for (let k = 0; k < itensLote.length; k += 8) {
+      await Promise.all(itensLote.slice(k, k + 8).map(processarItem));
     }
   }
-
+  
   const vinculo = await vincularVariacoesAProdutos();
   novos = vinculo.produtosCriados;
   atualizados = itemIds.length;
