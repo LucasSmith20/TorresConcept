@@ -4,6 +4,7 @@ import {
   createPedido,
   getPedidoByNumeroPedido,
   atualizarPedidoDaSincronizacao,
+  getPedidosParaAtualizarShopee,
   getProdutoByCodigoInterno,
   upsertAnuncioShopee,
   upsertAnuncioVariacao,
@@ -280,20 +281,24 @@ export async function syncPedidosShopee(shopId: string) {
   const now = Math.floor(Date.now() / 1000);
   const quinzeDiasAtras = now - 15 * 24 * 60 * 60;
 
-  // 1) Lista paginada por create_time E por update_time (a segunda pega
-  // mudanças de status/rastreio de pedidos criados antes da janela).
+  // 1) Coleta dos order_sn em duas frentes, pensada para caber no limite
+  // de execução: (a) pedidos NOVOS desde a última sincronização (janela por
+  // create_time com 2h de sobreposição) e (b) REFRESH dos pedidos locais
+  // ainda abertos (ou despachados sem rastreio), buscados direto pelo número.
   const snsSet = new Set<string>();
-  for (const campo of ["create_time", "update_time"] as const) {
+  const desdeMs = (loja.ultimaSincPedidos ? loja.ultimaSincPedidos.getTime() : Date.now() - 15 * 24 * 60 * 60 * 1000) - 2 * 60 * 60 * 1000;
+  const timeFrom = Math.max(quinzeDiasAtras, Math.floor(desdeMs / 1000));
+  {
     let cursor = "";
-    for (let guarda = 0; guarda < 40; guarda++) {
+    for (let guarda = 0; guarda < 20; guarda++) {
       const listResp = await callShopApi<{
         response?: { order_list?: { order_sn: string }[]; more?: boolean; next_cursor?: string };
         error?: string;
         message?: string;
       }>("/api/v2/order/get_order_list", shopId, loja.accessToken, {
         query: {
-          time_range_field: campo,
-          time_from: quinzeDiasAtras,
+          time_range_field: "create_time",
+          time_from: timeFrom,
           time_to: now,
           page_size: 100,
           ...(cursor ? { cursor } : {}),
@@ -306,6 +311,12 @@ export async function syncPedidosShopee(shopId: string) {
       if (!listResp.response?.more || !listResp.response?.next_cursor) break;
       cursor = listResp.response.next_cursor;
     }
+  }
+  const abertos = await getPedidosParaAtualizarShopee(300);
+  for (const p of abertos) {
+    const extras = (p.dadosExtras ?? {}) as Record<string, unknown>;
+    if (extras.shopId && String(extras.shopId) !== String(shopId)) continue;
+    snsSet.add(p.numeroPedido);
   }
   const orderSns = [...snsSet];
 
