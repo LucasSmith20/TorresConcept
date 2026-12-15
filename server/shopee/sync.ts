@@ -254,8 +254,8 @@ export async function syncProdutosShopee(shopId: string) {
         }
       }
       };
-    for (let k = 0; k < itensLote.length; k += 8) {
-      await Promise.all(itensLote.slice(k, k + 8).map(processarItem));
+    for (let k = 0; k < itensLote.length; k += 20) {
+      await Promise.all(itensLote.slice(k, k + 20).map(processarItem));
     }
   }
   
