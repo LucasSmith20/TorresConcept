@@ -100,7 +100,7 @@ function mapearEscrow(d: EscrowDetail) {
     statusShopee: typeof d.order_status === "string" ? d.order_status : null,
     moeda: typeof d.currency === "string" ? d.currency : "BRL",
     precoOriginal: dec(d.original_price),
-    totalPedido: dec(d.total_amount),
+    totalPedido: dec(pick("buyer_total_amount", "total_amount")),
     descontoVendedor: dec(d.seller_discount),
     descontoShopee: dec(d.shopee_discount),
     voucherVendedor: dec(d.voucher_from_seller),
@@ -127,10 +127,10 @@ function mapearEscrow(d: EscrowDetail) {
     descontoFreteVendedor: dec(pick("seller_shipping_discount")),
     valorEscrow: dec(d.escrow_amount),
     valorEscrowAposAjuste: dec(d.escrow_amount_after_adjustment),
-    valorAjuste: dec(d.adjustment_amount),
+    valorAjuste: dec(pick("adjustment_amount", "total_adjustment_amount")),
     valorPagoComprador: dec(pick("buyer_paid_amount", "buyer_total_amount")),
     metodoPagamento:
-      typeof d.payment_method === "string" ? d.payment_method : null,
+      typeof pick("buyer_payment_method", "payment_method") === "string" ? pick("buyer_payment_method", "payment_method") : null,
     dataLiberacaoEscrow: ts(pick("escrow_release_time", "escrow_release_date")),
   };
 }
@@ -256,9 +256,9 @@ export async function syncFinanceiroShopee(
         loja.accessToken,
         { query: { order_sn: orderSn } },
       );
-      if (resp?.error) throw new Error("Shopee payment.get_escrow_detail: " + (resp.message ?? resp.error)); const d = (resp?.response ?? {}) as EscrowDetail;
-      Object.keys(d).forEach((k) => camposRetornados.add(k));
-      const m = mapearEscrow(d);
+      if (resp?.error) throw new Error("Shopee payment.get_escrow_detail: " + (resp.message ?? resp.error)); const d = (resp?.response ?? {}) as EscrowDetail; const f = { ...d, ...((d.order_income ?? {}) as EscrowDetail) } as EscrowDetail; // valores financeiros vivem em order_income
+      Object.keys(d).forEach((k) => camposRetornados.add(k)); Object.keys(((d.order_income ?? {}) as EscrowDetail)).forEach((k) => camposRetornados.add("order_income." + k));
+      const m = mapearEscrow(f);
       for (const c of CAMPOS_MAPEADOS) if (m[c] !== null) camposPreenchidos[c] += 1;
       if (m.comissao !== null) comComissao += 1;
       if (m.comissaoAfiliado !== null) comAfiliado += 1;
