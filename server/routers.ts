@@ -127,7 +127,7 @@ import { getPrevisaoVendas, getSaudeEmpresa, getDicas } from "./analytics";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas, gerarEtiquetasViaApiShopee, gerarEtiquetasCustomLote, type PedidoParaEtiquetaApi } from "./labelGenerator"; import { etiquetasLoteProcedures } from "./etiquetasLote";
-import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee, syncConversasShopeeChat } from "./shopee/sync";
+import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee, syncConversasShopeeChat } from "./shopee/sync"; import { syncFinanceiroShopee, listarFinanceiroShopee } from "./shopee/financeiro";
 import {
   createShippingDocument,
   getShippingDocumentResult,
@@ -1440,7 +1440,7 @@ const integracoesRouter = router({
           throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
         }
       }),
-    disconnect: protectedProcedure
+    listarFinanceiroShopee: protectedProcedure.input(z.object({ shopId: z.string(), limite: z.number().int().min(1).max(100).optional() })).query(async ({ input, ctx }) => { if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" }); return listarFinanceiroShopee(input.shopId, input.limite); }), sincronizarFinanceiroShopee: protectedProcedure.input(z.object({ shopId: z.string(), limite: z.number().int().min(1).max(100).optional(), dias: z.number().int().min(1).max(30).optional() })).mutation(async ({ input, ctx }) => { if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" }); return syncFinanceiroShopee(input.shopId, { limite: input.limite, dias: input.dias }); }), disconnect: protectedProcedure
       .input(z.object({ shopId: z.string() }))
       .mutation(async ({ input, ctx }) => {
         if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
