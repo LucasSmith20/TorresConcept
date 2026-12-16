@@ -151,7 +151,7 @@ export default function Integracoes() {
 
   const syncPedidosShopeeMutation = trpc.integracoes.shopee.syncPedidos.useMutation({
     onSuccess: (r) => {
-      toast.success(`Pedidos sincronizados: ${r.novos} novo(s), ${r.ignorados} já existente(s).`);
+      toast.success(`Pedidos sincronizados: ${r.novos} novo(s), ${r.atualizados ?? 0} atualizado(s), ${r.ignorados} sem mudança, ${r.rastreiosPreenchidos ?? 0} rastreio(s) preenchido(s).`);
       utils.integracoes.shopee.listShops.invalidate();
       utils.integracoes.logs.invalidate();
     },
