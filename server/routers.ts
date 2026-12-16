@@ -1424,7 +1424,7 @@ const integracoesRouter = router({
             integracaoId: integracao.id,
             evento: `Sincronização de pedidos (loja ${input.shopId})`,
             status: "sucesso",
-            mensagem: `${result.novos} novo(s), ${result.atualizados ?? 0} atualizado(s), ${result.ignorados} sem mudança de ${result.processados} pedido(s), ${result.rastreiosPreenchidos ?? 0} rastreio(s) preenchido(s), Entrega Rápida: ${result.opcaoEnvioContagem?.["Entrega Rápida"] ?? 0}, Normal: ${result.opcaoEnvioContagem?.Normal ?? 0}.`,
+            mensagem: `${result.novos} novo(s), ${result.atualizados ?? 0} atualizado(s), ${result.ignorados} sem mudança de ${result.processados} pedido(s), ${result.rastreiosPreenchidos ?? 0} rastreio(s) preenchido(s), Entrega Rápida: ${result.opcaoEnvioContagem?.["Entrega Rápida"] ?? 0}, Normal: ${result.opcaoEnvioContagem?.Normal ?? 0}. Transportadoras: ${JSON.stringify(result.enviosPorTransportadora ?? {})}.`,
             registrosProcessados: result.processados,
           });
           return result;
