@@ -250,13 +250,13 @@ export async function syncFinanceiroShopee(
   for (const pedido of candidatos) {
     const orderSn = pedido.numeroPedido;
     try {
-      const resp = await callShopApi(
+      const resp = await callShopApi<{ response?: EscrowDetail; error?: string; message?: string }>(
         "/api/v2/payment/get_escrow_detail",
         shopId,
         loja.accessToken,
         { query: { order_sn: orderSn } },
       );
-      const d = (resp?.response ?? {}) as EscrowDetail;
+      if (resp?.error) throw new Error("Shopee payment.get_escrow_detail: " + (resp.message ?? resp.error)); const d = (resp?.response ?? {}) as EscrowDetail;
       Object.keys(d).forEach((k) => camposRetornados.add(k));
       const m = mapearEscrow(d);
       for (const c of CAMPOS_MAPEADOS) if (m[c] !== null) camposPreenchidos[c] += 1;
