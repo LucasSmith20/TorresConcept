@@ -214,7 +214,7 @@ export async function resumoFinanceiroPorProdutoShopee(
       } else if (ped?.skuPrincipal) {
         alocacao = [
           {
-            sku: String(ped.skuPrincipal),
+            sku: String(ped.skuPrincipal).trim(),
             nome: (ped.nomeProduto ?? null) as string | null,
             qtd: 1,
             peso: 1,
