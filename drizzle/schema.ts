@@ -785,3 +785,49 @@ export const anuncioVariacoes = pgTable(
 
 export type AnuncioVariacao = typeof anuncioVariacoes.$inferSelect;
 export type InsertAnuncioVariacao = typeof anuncioVariacoes.$inferInsert;
+
+// FASE 1 — Módulo Financeiro: detalhe financeiro por pedido Shopee (Payment/Escrow API v2).
+// Uma linha por order_sn (unique), atualizada por upsert a cada re-sync. Valores monetários
+// no formato da API (ex.: "59.90"); campos que a API não retornar ficam null.
+export const pedidoFinanceiro = pgTable(
+  "pedido_financeiro",
+  {
+    id: serial("id").primaryKey(),
+    pedidoId: integer("pedidoId").notNull(),
+    orderSn: varchar("orderSn", { length: 100 }).notNull(),
+    shopId: varchar("shopId", { length: 50 }),
+    statusShopee: varchar("statusShopee", { length: 30 }),
+    moeda: varchar("moeda", { length: 10 }).default("BRL"),
+    precoOriginal: decimal("precoOriginal", { precision: 12, scale: 2 }),
+    totalPedido: decimal("totalPedido", { precision: 12, scale: 2 }),
+    descontoVendedor: decimal("descontoVendedor", { precision: 12, scale: 2 }),
+    descontoShopee: decimal("descontoShopee", { precision: 12, scale: 2 }),
+    voucherVendedor: decimal("voucherVendedor", { precision: 12, scale: 2 }),
+    voucherShopee: decimal("voucherShopee", { precision: 12, scale: 2 }),
+    moedasShopee: decimal("moedasShopee", { precision: 12, scale: 2 }),
+    taxaTransacaoComprador: decimal("taxaTransacaoComprador", { precision: 12, scale: 2 }),
+    taxaTransacaoVendedor: decimal("taxaTransacaoVendedor", { precision: 12, scale: 2 }),
+    comissao: decimal("comissao", { precision: 12, scale: 2 }),
+    taxaServico: decimal("taxaServico", { precision: 12, scale: 2 }),
+    comissaoAfiliado: decimal("comissaoAfiliado", { precision: 12, scale: 2 }),
+    fretePagoComprador: decimal("fretePagoComprador", { precision: 12, scale: 2 }),
+    freteReal: decimal("freteReal", { precision: 12, scale: 2 }),
+    freteSubsidiadoShopee: decimal("freteSubsidiadoShopee", { precision: 12, scale: 2 }),
+    freteSubsidiado3pl: decimal("freteSubsidiado3pl", { precision: 12, scale: 2 }),
+    descontoFreteVendedor: decimal("descontoFreteVendedor", { precision: 12, scale: 2 }),
+    valorEscrow: decimal("valorEscrow", { precision: 12, scale: 2 }),
+    valorEscrowAposAjuste: decimal("valorEscrowAposAjuste", { precision: 12, scale: 2 }),
+    valorAjuste: decimal("valorAjuste", { precision: 12, scale: 2 }),
+    valorPagoComprador: decimal("valorPagoComprador", { precision: 12, scale: 2 }),
+    metodoPagamento: varchar("metodoPagamento", { length: 100 }),
+    dataLiberacaoEscrow: timestamp("dataLiberacaoEscrow"),
+    dadosBrutos: jsonb("dadosBrutos"),
+    sincronizadoEm: timestamp("sincronizadoEm").defaultNow(),
+    createdAt: timestamp("createdAt").defaultNow(),
+    updatedAt: timestamp("updatedAt").defaultNow().$onUpdate(() => new Date()),
+  },
+  (t) => [unique("pedido_financeiro_order_sn_uq").on(t.orderSn)],
+);
+
+export type InsertPedidoFinanceiro = typeof pedidoFinanceiro.$inferInsert;
+export type PedidoFinanceiro = typeof pedidoFinanceiro.$inferSelect;
