@@ -16,20 +16,27 @@ import { registerStorageProxy } from "./storageProxy";
 export function createApp() {
   const app = express();
   app.set("trust proxy", 1);
-
   app.use(
     cors({
       origin: ENV.corsOrigins.length > 0 ? ENV.corsOrigins : true,
       credentials: true,
     })
   );
-  app.use(express.json({ limit: "50mb" }));
+  app.use(
+    express.json({
+      limit: "50mb",
+      // Guarda o corpo bruto da requisição em `req.rawBody`: a assinatura
+      // HMAC do push da Shopee é calculada sobre a URL de callback + "|" +
+      // corpo bruto, e o corpo já parseado não serve para validá-la.
+      verify: (req, _res, buf) => {
+        (req as unknown as { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    })
+  );
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
-
   registerStorageProxy(app);
   registerShopeeRoutes(app);
   app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }));
-
   app.use(
     "/api/trpc",
     createExpressMiddleware({
@@ -37,6 +44,5 @@ export function createApp() {
       createContext,
     })
   );
-
   return app;
 }
