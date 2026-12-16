@@ -224,7 +224,7 @@ async function garantirTabelaPedidoFinanceiro() {
       )
       .orderBy(desc(pedidos.createdAt))
       .limit(limite);
-    const abertos = await getPedidosParaAtualizarShopee(300);
+    const abertos = await getPedidosParaAtualizarShopee(1000);
     const vistos = new Set(recentes.map((p) => p.numeroPedido));
     candidatos = [...recentes];
     for (const p of abertos) {
