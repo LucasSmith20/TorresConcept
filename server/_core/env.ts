@@ -24,6 +24,12 @@ export const ENV = {
   shopee: {
     partnerId: process.env.SHOPEE_PARTNER_ID ?? "",
     partnerKey: process.env.SHOPEE_PARTNER_KEY ?? "",
+    // Live Push Partner Key gerada em Push Mechanism > Set Push no console
+    // do Open Platform. É ela que a Shopee usa para assinar as notificações
+    // push (HMAC-SHA256). Enquanto estiver vazia, o push é validado com a
+    // Partner Key da API (fallback); configure-a no Vercel quando gerar a
+    // chave no console para que os pushes reais sejam aceitos.
+    pushPartnerKey: process.env.SHOPEE_PUSH_PARTNER_KEY ?? "",
     // "sandbox" (test) or "producao" (live). Defaults to sandbox for safety.
     ambiente: (process.env.SHOPEE_ENV === "producao" ? "producao" : "sandbox") as "sandbox" | "producao",
     // "global" (default) or "br" (Brazil-specific auth domain).
