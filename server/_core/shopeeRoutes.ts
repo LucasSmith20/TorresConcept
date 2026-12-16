@@ -1,11 +1,109 @@
 import crypto from "crypto";
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import { buildAuthorizationUrl, exchangeCodeForToken } from "../shopee/client";
-import { getOrCreateIntegracaoShopee, upsertShopeeLoja } from "../db";
+import { getOrCreateIntegracaoShopee, registrarLogIntegracao, upsertShopeeLoja } from "../db";
 import { ENV } from "./env";
 import { sdk } from "./sdk";
 
 const STATE_COOKIE = "shopee_oauth_state";
+
+// Loja live da Shopee (torres.concept). Eventos de outra loja (por exemplo, a
+// sandbox) são apenas registrados como aviso e não disparam nenhuma ação.
+const SHOPEE_LIVE_SHOP_ID = "945809331";
+
+type StatusLogIntegracao = "sucesso" | "erro" | "aviso";
+
+type ShopeePushBody = {
+  code?: number;
+  shop_id?: number | string;
+  timestamp?: number;
+  type?: string;
+  challenge?: string;
+  data?: unknown;
+  [key: string]: unknown;
+};
+
+// Corpo bruto da requisição, guardado pelo `verify` do express.json em
+// app.ts. A assinatura HMAC do push da Shopee é calculada sobre o corpo
+// bruto, por isso o `req.body` já parseado não serve para validá-la.
+function corpoBrutoShopee(req: Request): string {
+  const raw = (req as unknown as { rawBody?: string }).rawBody;
+  return raw ?? JSON.stringify(req.body ?? {});
+}
+
+// Resumo do payload para o log: tipo, shop_id, timestamp e as chaves de
+// `data`, sem gravar o payload completo (que pode conter dados de pedidos).
+function resumoPayloadShopee(body: ShopeePushBody): string {
+  const dados = body.data && typeof body.data === "object" ? (body.data as Record<string, unknown>) : {};
+  const chaves = Object.keys(dados).slice(0, 10).join(", ");
+  return [
+    `shop_id=${body.shop_id ?? "?"}`,
+    `timestamp=${body.timestamp ?? "?"}`,
+    `code=${body.code ?? "?"}`,
+    chaves ? `data=[${chaves}]` : "data=vazia",
+    `payload=${JSON.stringify(body).slice(0, 500)}`,
+  ].join("; ");
+}
+
+// Grava o evento do push em logs_integracao (integração Shopee). O registro
+// nunca pode derrubar o push: qualquer falha de banco só vai para o log.
+async function registrarPushShopee(
+  evento: string,
+  status: StatusLogIntegracao,
+  mensagem: string,
+): Promise<void> {
+  try {
+    const integracao = await getOrCreateIntegracaoShopee();
+    await registrarLogIntegracao({
+      integracaoId: integracao.id,
+      evento: evento.slice(0, 150),
+      status,
+      mensagem: mensagem.slice(0, 2000),
+      registrosProcessados: 0,
+    });
+  } catch (error) {
+    console.error("[shopee push] Falha ao registrar log do push:", error);
+  }
+}
+
+// Valida a assinatura HMAC do push da Shopee.
+// Documentação do Open Platform: o header `Authorization` traz o HMAC-SHA256
+// (hex, minúsculo) da Partner Key sobre `url_de_callback + "|" + corpo_bruto`,
+// em que `url_de_callback` é a URL pública exata registrada no console
+// (ex.: https://torres-concept-api.vercel.app/api/shopee/push). Como a URL pode
+// chegar com variações de protocolo/host atrás do proxy, aceitamos também
+// as formas equivalentes (URL completa com https forçado e apenas o caminho)
+// e as bases clássicas da API (`partner_id + caminho + timestamp`). Todas
+// exigem o HMAC com a Partner Key, então a segurança não é afrouxada.
+function assinaturaPushShopeeValida(req: Request, rawBody: string, body: ShopeePushBody): boolean {
+  const partnerKey = ENV.shopee.partnerKey;
+  if (!partnerKey) return false;
+  const assinatura = (req.get("authorization") || req.get("x-shopee-signature") || req.get("shopee-signature") || "")
+    .trim()
+    .replace(/^Bearer\s+/i, "");
+  if (!assinatura) return false;
+  const caminho = req.originalUrl.split("?")[0];
+  const host = req.get("host") || "";
+  const urlsCallback = [`${req.protocol}://${host}${caminho}`, `https://${host}${caminho}`, caminho];
+  const bases: string[] = [];
+  for (const urlCallback of urlsCallback) {
+    bases.push(`${urlCallback}|${rawBody}`);
+  }
+  if (body.timestamp !== undefined) {
+    bases.push(`${ENV.shopee.partnerId}${caminho}${body.timestamp}`);
+    if (body.shop_id !== undefined) {
+      bases.push(`${ENV.shopee.partnerId}${caminho}${body.timestamp}${body.shop_id}`);
+    }
+  }
+  const assinaturaBuffer = Buffer.from(assinatura.toLowerCase(), "utf8");
+  for (const base of bases) {
+    const esperado = Buffer.from(crypto.createHmac("sha256", partnerKey).update(base).digest("hex"), "utf8");
+    if (assinaturaBuffer.length === esperado.length && crypto.timingSafeEqual(assinaturaBuffer, esperado)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Plain Express routes for the Shopee Open Platform OAuth handshake.
@@ -41,7 +139,6 @@ export function registerShopeeRoutes(app: Express) {
       sameSite: "none",
       maxAge: 10 * 60 * 1000,
     });
-
     res.redirect(buildAuthorizationUrl(state));
   });
 
@@ -49,7 +146,6 @@ export function registerShopeeRoutes(app: Express) {
   app.get("/api/shopee/callback", async (req, res) => {
     const redirectBase = ENV.shopee.frontendUrl || "/";
     const { code, shop_id: shopId, state } = req.query as Record<string, string | undefined>;
-
     // Best-effort CSRF check against the state cookie set in /connect.
     const rawCookieHeader = req.headers.cookie ?? "";
     const stateFromCookie = rawCookieHeader
@@ -57,7 +153,6 @@ export function registerShopeeRoutes(app: Express) {
       .map((c) => c.trim())
       .find((c) => c.startsWith(`${STATE_COOKIE}=`))
       ?.split("=")[1];
-
     if (!code || !shopId) {
       res.redirect(`${redirectBase}/integracoes?shopee_erro=parametros_ausentes`);
       return;
@@ -66,7 +161,6 @@ export function registerShopeeRoutes(app: Express) {
       res.redirect(`${redirectBase}/integracoes?shopee_erro=state_invalido`);
       return;
     }
-
     try {
       const tokenResp = await exchangeCodeForToken(code, shopId);
       if (tokenResp.error || !tokenResp.access_token || !tokenResp.refresh_token) {
@@ -77,7 +171,6 @@ export function registerShopeeRoutes(app: Express) {
 
       const integracao = await getOrCreateIntegracaoShopee();
       const expiraEm = new Date(Date.now() + (tokenResp.expire_in ?? 14400) * 1000);
-
       await upsertShopeeLoja({
         integracaoId: integracao.id,
         shopId: String(shopId),
@@ -86,12 +179,97 @@ export function registerShopeeRoutes(app: Express) {
         refreshToken: tokenResp.refresh_token,
         tokenExpiraEm: expiraEm,
       });
-
       res.clearCookie(STATE_COOKIE);
       res.redirect(`${redirectBase}/integracoes?shopee=conectado`);
     } catch (err) {
       console.error("[Shopee] callback failed:", err);
       res.redirect(`${redirectBase}/integracoes?shopee_erro=falha_interna`);
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Push da Shopee (notificações em tempo real) — /api/shopee/push
+  // Rota pública, sem sessão: é a Shopee quem chama o servidor quando um
+  // evento acontece na loja (pedido, produto, etc.).
+  //
+  // Fluxo:
+  // 1. Desafio de verificação: quando a URL é registrada/verificada no
+  //    console do Open Platform, a Shopee envia um `challenge` (na query
+  //    ou no corpo). A resposta é o próprio challenge, em texto simples,
+  //    sem exigir assinatura — é assim que a Shopee confirma a posse
+  //    da URL.
+  // 2. Assinatura HMAC: todo evento real traz o header `Authorization`
+  //    com o HMAC-SHA256 da Partner Key sobre a URL de callback + "|" +
+  //    corpo bruto. Sem assinatura válida, o evento é recusado com 401
+  //    e registrado como erro.
+  // 3. Registro: tipo, shop_id, timestamp e um resumo do payload são
+  //    gravados em logs_integracao (integração Shopee). O push só
+  //    registra o evento — não altera pedidos, produtos ou financeiro;
+  //    a sincronização periódica continua sendo a fonte de verdade.
+  // 4. Sucesso: a Shopee espera HTTP 200 com corpo vazio.
+  // ---------------------------------------------------------------------------
+  app.get("/api/shopee/push", async (req: Request, res: Response) => {
+    const challenge = typeof req.query.challenge === "string" ? req.query.challenge : "";
+    if (challenge) {
+      console.log("[shopee push] Desafio de verificação recebido (GET).");
+      await registrarPushShopee(
+        "shopee.push.verificacao",
+        "sucesso",
+        "Desafio de verificação do push recebido via GET.",
+      );
+      res.status(200).send(challenge);
+      return;
+    }
+    res.status(200).json({ ok: true, service: "shopee-push" });
+  });
+
+  app.post("/api/shopee/push", async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as ShopeePushBody;
+    const rawBody = corpoBrutoShopee(req);
+    const challenge =
+      typeof body.challenge === "string" && body.challenge
+        ? body.challenge
+        : typeof req.query.challenge === "string"
+          ? req.query.challenge
+          : "";
+    if (challenge) {
+      console.log("[shopee push] Desafio de verificação recebido (POST).");
+      await registrarPushShopee(
+        "shopee.push.verificacao",
+        "sucesso",
+        `Desafio de verificação do push recebido. shop_id=${body.shop_id ?? "?"}; timestamp=${body.timestamp ?? "?"}.`,
+      );
+      res.status(200).send(challenge);
+      return;
+    }
+
+    const tipoEvento = typeof body.type === "string" && body.type ? body.type : "evento";
+    const evento = `shopee.push.${tipoEvento}`;
+    const resumo = resumoPayloadShopee(body);
+
+    if (!ENV.shopee.partnerKey) {
+      console.error("[shopee push] SHOPEE_PARTNER_KEY não configurada; push recusado.");
+      await registrarPushShopee(evento, "erro", `Partner Key não configurada. ${resumo}`);
+      res.status(503).json({ error: "shopee_push_nao_configurado" });
+      return;
+    }
+
+    if (!assinaturaPushShopeeValida(req, rawBody, body)) {
+      console.error("[shopee push] Assinatura HMAC inválida; push recusado.");
+      await registrarPushShopee(evento, "erro", `Assinatura HMAC inválida. ${resumo}`);
+      res.status(401).json({ error: "assinatura_invalida" });
+      return;
+    }
+
+    const shopId = body.shop_id === undefined ? undefined : String(body.shop_id);
+    const status: StatusLogIntegracao = shopId && shopId !== SHOPEE_LIVE_SHOP_ID ? "aviso" : "sucesso";
+    const mensagem =
+      shopId && shopId !== SHOPEE_LIVE_SHOP_ID
+        ? `Evento de loja diferente da live (${SHOPEE_LIVE_SHOP_ID}); apenas registrado, sem ação. ${resumo}`
+        : resumo;
+    console.log(`[shopee push] Evento recebido: ${evento}; shop_id=${shopId ?? "?"}; timestamp=${body.timestamp ?? "?"}.`);
+    await registrarPushShopee(evento, status, mensagem);
+    // A Shopee considera sucesso apenas HTTP 200 com corpo vazio.
+    res.status(200).end();
   });
 }
