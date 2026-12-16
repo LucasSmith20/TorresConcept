@@ -67,25 +67,35 @@ async function registrarPushShopee(
 }
 
 // Valida a assinatura HMAC do push da Shopee.
-// Documentação do Open Platform: o header `Authorization` traz o HMAC-SHA256
-// (hex, minúsculo) da Partner Key sobre `url_de_callback + "|" + corpo_bruto`,
-// em que `url_de_callback` é a URL pública exata registrada no console
-// (ex.: https://torres-concept-api.vercel.app/api/shopee/push). Como a URL pode
-// chegar com variações de protocolo/host atrás do proxy, aceitamos também
-// as formas equivalentes (URL completa com https forçado e apenas o caminho)
-// e as bases clássicas da API (`partner_id + caminho + timestamp`). Todas
-// exigem o HMAC com a Partner Key, então a segurança não é afrouxada.
+//
+// A Shopee assina as notificações push com a *Push Partner Key* (Live ou
+// Test, gerada em Push Mechanism > Set Push no console), e não com a
+// Partner Key da API: por isso a chave primária é SHOPEE_PUSH_PARTNER_KEY
+// (ENV.shopee.pushPartnerKey) e a Partner Key da API é apenas fallback,
+// usada enquanto a chave de push não estiver configurada no Vercel.
+//
+// Formatos observados no Open Platform:
+// - header `Authorization` com o HMAC-SHA256 (hex, minúsculo), podendo vir
+//   como hex puro, `SHA256 <hex>` ou `Bearer <hex>`;
+// - base da assinatura: o corpo bruto da requisição, ou
+//   `url_de_callback + "|" + corpo_bruto`, em que `url_de_callback` é a URL
+//   pública exata registrada no console. Como a URL pode chegar com
+//   variações de protocolo/host atrás do proxy, aceitamos também as formas
+//   equivalentes (URL completa com https forçado e apenas o caminho) e as
+//   bases clássicas da API (`partner_id + caminho + timestamp`). Todas
+//   exigem o HMAC com uma das chaves, então a segurança não é afrouxada.
+//   (Nunca registre o valor da assinatura nem das chaves em log.)
 function assinaturaPushShopeeValida(req: Request, rawBody: string, body: ShopeePushBody): boolean {
-  const partnerKey = ENV.shopee.partnerKey;
-  if (!partnerKey) return false;
-  const assinatura = (req.get("authorization") || req.get("x-shopee-signature") || req.get("shopee-signature") || "")
-    .trim()
-    .replace(/^Bearer\s+/i, "");
+  const chaves = [ENV.shopee.pushPartnerKey, ENV.shopee.partnerKey].filter(Boolean);
+  if (chaves.length === 0) return false;
+  const assinaturaBruta =
+    req.get("authorization") || req.get("x-shopee-signature") || req.get("shopee-signature") || "";
+  const assinatura = assinaturaBruta.trim().replace(/^(?:SHA256|Bearer)\s+/i, "");
   if (!assinatura) return false;
   const caminho = req.originalUrl.split("?")[0];
   const host = req.get("host") || "";
   const urlsCallback = [`${req.protocol}://${host}${caminho}`, `https://${host}${caminho}`, caminho];
-  const bases: string[] = [];
+  const bases: string[] = [rawBody];
   for (const urlCallback of urlsCallback) {
     bases.push(`${urlCallback}|${rawBody}`);
   }
@@ -96,13 +106,70 @@ function assinaturaPushShopeeValida(req: Request, rawBody: string, body: ShopeeP
     }
   }
   const assinaturaBuffer = Buffer.from(assinatura.toLowerCase(), "utf8");
-  for (const base of bases) {
-    const esperado = Buffer.from(crypto.createHmac("sha256", partnerKey).update(base).digest("hex"), "utf8");
-    if (assinaturaBuffer.length === esperado.length && crypto.timingSafeEqual(assinaturaBuffer, esperado)) {
-      return true;
+  for (const chave of chaves) {
+    for (const base of bases) {
+      const esperado = Buffer.from(crypto.createHmac("sha256", chave).update(base).digest("hex"), "utf8");
+      if (assinaturaBuffer.length === esperado.length && crypto.timingSafeEqual(assinaturaBuffer, esperado)) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+// Formato da assinatura recebida, só para diagnóstico (sem o valor).
+function formatoAssinaturaPush(req: Request): string {
+  const assinaturaBruta =
+    req.get("authorization") || req.get("x-shopee-signature") || req.get("shopee-signature") || "";
+  if (!assinaturaBruta) return "ausente";
+  const prefixo = /^\s*SHA256\s+/i.test(assinaturaBruta)
+    ? "SHA256"
+    : /^\s*Bearer\s+/i.test(assinaturaBruta)
+      ? "Bearer"
+      : "hex";
+  return `${prefixo} (${assinaturaBruta.trim().length} caracteres)`;
+}
+
+// Nomes dos mecanismos de push da Shopee por `code` (tabela em Push Mechanism).
+const NOMES_PUSH_SHOPEE: Record<number, string> = {
+  1: "shop_authorization",
+  2: "shop_authorization_canceled",
+  3: "order_status",
+  4: "order_trackingno",
+  5: "shopee_updates",
+  7: "item_promotion",
+  8: "reserved_stock_change",
+  9: "promotion_update",
+  10: "webchat",
+  11: "video_upload",
+  12: "open_api_authorization_expiry",
+  13: "brand_register_result",
+  15: "shipping_document_status",
+  16: "violation_item",
+  22: "item_price_update",
+  23: "booking_status",
+  24: "booking_trackingno",
+  25: "booking_shipping_document_status",
+  27: "item_scheduled_publish_failed",
+  28: "shop_penalty_update",
+  29: "return_updates",
+  30: "package_fulfillment_status",
+  31: "fbs_br_invoice_issued",
+  33: "fbs_br_invoice_error",
+  34: "fbs_br_block_shop",
+  35: "fbs_br_block_sku",
+  36: "fbs_sellable_stock",
+  37: "courier_delivery_binding_status",
+  38: "video_upload_result",
+  47: "package_info",
+  48: "v2_ssp_update",
+  50: "return_discuss_chat",
+};
+
+function nomeEventoPushShopee(body: ShopeePushBody): string {
+  if (typeof body.type === "string" && body.type) return body.type;
+  if (typeof body.code === "number") return NOMES_PUSH_SHOPEE[body.code] ?? `code_${body.code}`;
+  return "evento";
 }
 
 /**
@@ -199,9 +266,11 @@ export function registerShopeeRoutes(app: Express) {
   //    sem exigir assinatura — é assim que a Shopee confirma a posse
   //    da URL.
   // 2. Assinatura HMAC: todo evento real traz o header `Authorization`
-  //    com o HMAC-SHA256 da Partner Key sobre a URL de callback + "|" +
-  //    corpo bruto. Sem assinatura válida, o evento é recusado com 401
-  //    e registrado como erro.
+  //    com o HMAC-SHA256 da Push Partner Key (Live, gerada em Push
+  //    Mechanism > Set Push; SHOPEE_PUSH_PARTNER_KEY no Vercel), com a
+  //    Partner Key da API como fallback enquanto a chave de push não
+  //    estiver configurada. Sem assinatura válida, o evento é recusado
+  //    com 401 e registrado como erro.
   // 3. Registro: tipo, shop_id, timestamp e um resumo do payload são
   //    gravados em logs_integracao (integração Shopee). O push só
   //    registra o evento — não altera pedidos, produtos ou financeiro;
@@ -243,20 +312,25 @@ export function registerShopeeRoutes(app: Express) {
       return;
     }
 
-    const tipoEvento = typeof body.type === "string" && body.type ? body.type : "evento";
+    const tipoEvento = nomeEventoPushShopee(body);
     const evento = `shopee.push.${tipoEvento}`;
     const resumo = resumoPayloadShopee(body);
 
-    if (!ENV.shopee.partnerKey) {
-      console.error("[shopee push] SHOPEE_PARTNER_KEY não configurada; push recusado.");
-      await registrarPushShopee(evento, "erro", `Partner Key não configurada. ${resumo}`);
+    if (!ENV.shopee.pushPartnerKey && !ENV.shopee.partnerKey) {
+      console.error("[shopee push] Nenhuma chave de push configurada; push recusado.");
+      await registrarPushShopee(evento, "erro", `Nenhuma chave de push configurada. ${resumo}`);
       res.status(503).json({ error: "shopee_push_nao_configurado" });
       return;
     }
 
     if (!assinaturaPushShopeeValida(req, rawBody, body)) {
-      console.error("[shopee push] Assinatura HMAC inválida; push recusado.");
-      await registrarPushShopee(evento, "erro", `Assinatura HMAC inválida. ${resumo}`);
+      console.error(
+        "[shopee push] Assinatura HMAC inválida; push recusado. Assinatura:",
+        formatoAssinaturaPush(req),
+        "; corpo:",
+        `${rawBody.length} bytes.`,
+      );
+      await registrarPushShopee(evento, "erro", `Assinatura HMAC inválida (${formatoAssinaturaPush(req)}). ${resumo}`);
       res.status(401).json({ error: "assinatura_invalida" });
       return;
     }
