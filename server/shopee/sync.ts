@@ -1,4 +1,4 @@
-import { callShopApi, getComments, getConversationList, getMessages, sendChatMessage } from "./client";
+import { callShopApi, getComments, getConversationList, getMessages, sendChatMessage } from "./client"; import { syncFinanceiroShopee } from "./financeiro";
 import {
   createItemPedido,
   createPedido,
@@ -500,7 +500,7 @@ export async function syncPedidosShopee(shopId: string) {
   }
 
   await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
-  return { processados: orderSns.length, novos, atualizados, ignorados };
+  return { processados: orderSns.length, novos, atualizados, ignorados, resumoFinanceiro: await syncFinanceiroShopee(shopId, { orderSns: orderSns.slice(0, 30) }).catch(() => null) }; // FASE 1: escrow por pedido (best-effort)
 }
 
 /**
