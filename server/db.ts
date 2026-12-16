@@ -585,7 +585,7 @@ export async function createPedidoManual(data: {
   return insertId;
 }
 
-export async function getPedidosParaAtualizarShopee(limite = 300) {
+export async function getPedidosParaAtualizarShopee(limite = 1000) {
   const db = await getDb();
   if (!db) return [];
   return db
@@ -595,7 +595,7 @@ export async function getPedidosParaAtualizarShopee(limite = 300) {
       and(
         eq(pedidos.plataforma, "shopee"),
         or(
-          inArray(pedidos.status, ["em_separacao", "etiqueta_gerada", "etiqueta_impressa", "separado", "embalado"]),
+          inArray(pedidos.status, ["nao_pago", "em_separacao", "etiqueta_gerada", "etiqueta_impressa", "separado", "embalado"]),
           and(eq(pedidos.status, "despachado"), isNull(pedidos.numeroRastreio))
         )
       )
