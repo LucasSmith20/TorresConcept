@@ -127,7 +127,7 @@ import { getPrevisaoVendas, getSaudeEmpresa, getDicas } from "./analytics";
 import { storagePut } from "./storage";
 import { gerarReciboPDF } from "./reciboGenerator";
 import { gerarEtiquetas, gerarEtiquetasViaApiShopee, gerarEtiquetasCustomLote, type PedidoParaEtiquetaApi } from "./labelGenerator"; import { etiquetasLoteProcedures } from "./etiquetasLote";
-import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee, syncConversasShopeeChat } from "./shopee/sync"; import { syncFinanceiroShopee, listarFinanceiroShopee } from "./shopee/financeiro";
+import { syncProdutosShopee, syncPedidosShopee, syncAvaliacoesShopee, syncConversasShopeeChat } from "./shopee/sync"; import { syncFinanceiroShopee, listarFinanceiroShopee } from "./shopee/financeiro"; import { resumoFinanceiroPorProdutoShopee } from "./shopee/financeiroResumo";
 import {
   createShippingDocument,
   getShippingDocumentResult,
