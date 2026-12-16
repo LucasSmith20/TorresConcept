@@ -500,7 +500,7 @@ export async function syncPedidosShopee(shopId: string) {
   }
 
   await updateShopeeLojaSincronizacao(shopId, "ultimaSincPedidos");
-  return { processados: orderSns.length, novos, atualizados, ignorados, resumoFinanceiro: await syncFinanceiroShopee(shopId, { orderSns: orderSns.slice(0, 30) }).catch(() => null) }; // FASE 1: escrow por pedido (best-effort)
+  return { processados: orderSns.length, novos, atualizados, ignorados, resumoFinanceiro: await syncFinanceiroShopee(shopId, { orderSns: orderSns.slice(0, 60) }).catch(() => null) }; // FASE 1: escrow por pedido (best-effort)
 }
 
 /**
