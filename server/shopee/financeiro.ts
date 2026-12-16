@@ -5,13 +5,13 @@
 // realmente devolve — o resto fica null — e o JSON bruto vai para dadosBrutos (auditoria).
 // Nada aqui calcula margem: isso fica para as próximas fases.
 
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   getDb,
   getPedidosParaAtualizarShopee,
   getShopeeLojaByShopId,
 } from "../db";
-import { pedidoFinanceiro, pedidos, type Pedido } from "../../drizzle/schema";
+import { itensPedido, pedidoFinanceiro, pedidos, produtos, type Pedido } from "../../drizzle/schema";
 import { callShopApi } from "./client";
 
 type EscrowDetail = Record<string, any>;
@@ -44,7 +44,7 @@ export type ResumoFinanceiroShopee = {
   comAfiliado: number;
   comEscrow: number;
   comDataLiberacao: number;
-  amostras: AmostraFinanceira[];
+  amostras: AmostraFinanceira[];  restantes?: number;  higienizados?: number;
 };
 
 // Campos monetários mapeados (decimal 12,2). "comissaoAfiliado" só é preenchido se a
@@ -115,7 +115,7 @@ function mapearEscrow(d: EscrowDetail) {
         "affiliate_commission",
         "affiliate_commission_fee",
         "affiliate_fee",
-        "commission_fee_affiliate",
+        "commission_fee_affiliate", "ams_commission_fee", "order_ams_commission_fee",
       ),
     ),
     fretePagoComprador: dec(d.buyer_paid_shipping_fee),
@@ -188,9 +188,9 @@ async function garantirTabelaPedidoFinanceiro() {
   `);
 }
 
-export async function syncFinanceiroShopee(
+/* FASE 2: higieniza buyer_user_name do JSON bruto (dadosBrutos) antes de salvar e nas linhas já gravadas. */ function sanitizarDadosBrutos(d: any): any { if (!d || typeof d !== "object") return d; const copia: Record<string, any> = { ...(d as Record<string, any>) }; delete copia.buyer_user_name; const oi = copia.order_income; if (oi && typeof oi === "object") { const oiCopia: Record<string, any> = { ...(oi as Record<string, any>) }; delete oiCopia.buyer_user_name; copia.order_income = oiCopia; } return copia; } async function higienizarDadosBrutosFinanceiro(db: any, shopId: string): Promise<number> { const linhas = await db.select({ id: pedidoFinanceiro.id, dadosBrutos: pedidoFinanceiro.dadosBrutos }).from(pedidoFinanceiro).where(eq(pedidoFinanceiro.shopId, shopId)); let n = 0; for (const l of linhas) { const brutos = (l as any).dadosBrutos; if (!brutos || typeof brutos !== "object" || !("buyer_user_name" in brutos)) continue; await db.update(pedidoFinanceiro).set({ dadosBrutos: sanitizarDadosBrutos(brutos) }).where(eq(pedidoFinanceiro.id, (l as any).id)); n++; } return n; } async function contarFaltantesFinanceiro(db: any, shopId: string): Promise<number> { void shopId; const linhas = await db.select({ id: pedidos.id }).from(pedidos).leftJoin(pedidoFinanceiro, eq(pedidoFinanceiro.pedidoId, pedidos.id)).where(and(eq(pedidos.plataforma, "shopee"), or(isNull(pedidoFinanceiro.id), isNull(pedidoFinanceiro.valorEscrow)))); return linhas.length; } export async function syncFinanceiroShopee(
   shopId: string,
-  opts: { limite?: number; dias?: number; orderSns?: string[] } = {},
+  opts: { limite?: number; dias?: number; orderSns?: string[]; somenteFaltantes?: boolean } = {},
 ): Promise<ResumoFinanceiroShopee> {
   const limite = Math.min(Math.max(opts.limite ?? 60, 1), 100);
   const dias = Math.min(Math.max(opts.dias ?? 15, 1), 30);
@@ -203,7 +203,7 @@ export async function syncFinanceiroShopee(
   // Candidatos: pedidos recentes da loja (últimos N dias) + pedidos em aberto;
   // ou, quando informados, apenas os order_sns da sincronização de pedidos.
   let candidatos: Pedido[] = [];
-  if (opts.orderSns && opts.orderSns.length > 0) {
+  if (opts.somenteFaltantes) { const semFin = await db.select().from(pedidos).leftJoin(pedidoFinanceiro, eq(pedidoFinanceiro.pedidoId, pedidos.id)).where(and(eq(pedidos.plataforma, "shopee"), or(isNull(pedidoFinanceiro.id), isNull(pedidoFinanceiro.valorEscrow)))).orderBy(pedidos.createdAt).limit(limite); candidatos = semFin.map((r: any) => r.pedidos); } else if (opts.orderSns && opts.orderSns.length > 0) {
     candidatos = await db
       .select()
       .from(pedidos)
@@ -270,7 +270,7 @@ export async function syncFinanceiroShopee(
         orderSn,
         shopId,
         ...m,
-        dadosBrutos: d,
+        dadosBrutos: sanitizarDadosBrutos(d),
         sincronizadoEm: new Date(),
       };
       await db
@@ -322,7 +322,7 @@ export async function syncFinanceiroShopee(
     comAfiliado,
     comEscrow,
     comDataLiberacao,
-    amostras,
+    amostras, restantes: opts.somenteFaltantes ? await contarFaltantesFinanceiro(db, shopId) : undefined, higienizados: await higienizarDadosBrutosFinanceiro(db, shopId),
   };
 }
 
