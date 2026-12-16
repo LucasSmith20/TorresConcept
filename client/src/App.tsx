@@ -21,7 +21,7 @@ import Reputacao from "./pages/Reputacao";
 import Chat from "./pages/Chat";
 import Atendimento from "./pages/Atendimento";
 import Analise from "./pages/Analise";
-import Financeiro from "./pages/Financeiro";
+import Financeiro from "./pages/Financeiro"; import FinanceiroShopee from "./pages/FinanceiroShopee";
 import Api from "./pages/Api";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
@@ -50,7 +50,7 @@ function Router() {
       <Route path="/chat" component={Chat} />
       <Route path="/atendimento" component={Atendimento} />
       <Route path="/analise" component={Analise} />
-      <Route path="/financeiro" component={Financeiro} />
+      <Route path="/financeiro" component={Financeiro} /> <Route path="/financeiro-shopee" component={FinanceiroShopee} />
       <Route path="/api" component={Api} />
       <Route component={NotFound} />
     </Switch>
