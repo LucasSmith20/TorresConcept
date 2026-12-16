@@ -135,7 +135,7 @@ export async function refreshShopToken(shopId: string, refreshToken: string): Pr
  * Calls an authenticated Shop API (product/order/logistics endpoints) with
  * the correct HMAC signature and shop-level access token.
  */
-export async function callShopApi<T = any>(
+async function callShopApiRaw<T = any>(
   path: string,
   shopId: string,
   accessToken: string,
@@ -171,7 +171,7 @@ export async function callShopApi<T = any>(
  * instead of JSON. Shopee returns a JSON error body (not a PDF) when the
  * request fails, so we sniff the content-type to tell the two apart.
  */
-export async function callShopApiBinary(
+async function callShopApiBinaryRaw(
   path: string,
   shopId: string,
   accessToken: string,
@@ -370,4 +370,152 @@ export async function sendChatMessage(
     method: "POST",
     body: { to_id: Number(toId), message_type: "text", content: { text: texto } },
   });
+}
+
+/**
+ * Renovação automática do access_token da loja (expira em ~4h na Shopee).
+ * Antes de cada chamada autenticada, confere `tokenExpiraEm` salvo em
+ * `shopee_lojas`; se vencido (ou a vencer em <10 min), usa o refresh_token
+ * salvo em `refreshShopToken` e PERSISTE o novo access_token, o
+ * refresh_token ROTACIONADO e a nova expiração. Se a API responder erro de
+ * token inválido mesmo assim, força um refresh e repete a chamada uma vez.
+ * O import do db é dinâmico para não criar ciclo de imports com este client.
+ */
+const TOKEN_REFRESH_MARGIN_MS = 10 * 60 * 1000;
+const refreshInFlight = new Map<string, Promise<string | null>>();
+
+async function refreshAndPersistShopToken(
+  shopId: string,
+  refreshToken: string
+): Promise<string | null> {
+  const existing = refreshInFlight.get(shopId);
+  if (existing) return existing;
+  const task = (async (): Promise<string | null> => {
+    try {
+      const resp = await refreshShopToken(shopId, refreshToken);
+      if (!resp.access_token || !resp.refresh_token) {
+        console.error(
+          `[Shopee] Falha ao renovar access_token da loja ${shopId}:`,
+          resp.error ?? "",
+          resp.message ?? ""
+        );
+        return null;
+      }
+      const { updateShopeeLojaTokens } = await import("../db");
+      await updateShopeeLojaTokens(shopId, {
+        accessToken: resp.access_token,
+        refreshToken: resp.refresh_token,
+        tokenExpiraEm: new Date(Date.now() + (resp.expire_in ?? 14400) * 1000),
+      });
+      console.log(`[Shopee] access_token renovado para a loja ${shopId}.`);
+      return resp.access_token;
+    } catch (err) {
+      console.error(`[Shopee] Erro ao renovar access_token da loja ${shopId}:`, err);
+      return null;
+    } finally {
+      refreshInFlight.delete(shopId);
+    }
+  })();
+  refreshInFlight.set(shopId, task);
+  return task;
+}
+
+async function ensureFreshAccessToken(
+  shopId: string,
+  accessToken: string
+): Promise<string> {
+  try {
+    const { getShopeeLojaByShopId } = await import("../db");
+    const loja = await getShopeeLojaByShopId(shopId);
+    if (!loja?.refreshToken) return accessToken;
+    const storedToken = loja.accessToken ?? accessToken;
+    const expiraEm = loja.tokenExpiraEm
+      ? new Date(loja.tokenExpiraEm).getTime()
+      : 0;
+    if (expiraEm > Date.now() + TOKEN_REFRESH_MARGIN_MS) return storedToken;
+    const novoToken = await refreshAndPersistShopToken(shopId, loja.refreshToken);
+    return novoToken ?? storedToken;
+  } catch (err) {
+    console.error(
+      `[Shopee] Erro ao verificar expiração do token da loja ${shopId}:`,
+      err
+    );
+    return accessToken;
+  }
+}
+
+async function forceRefreshAccessToken(
+  shopId: string,
+  tokenUsado: string
+): Promise<string | null> {
+  try {
+    const { getShopeeLojaByShopId } = await import("../db");
+    const loja = await getShopeeLojaByShopId(shopId);
+    if (!loja?.refreshToken) return null;
+    // Outra chamada pode já ter renovado e persistido um token novo.
+    if (loja.accessToken && loja.accessToken !== tokenUsado) {
+      const expiraEm = loja.tokenExpiraEm
+        ? new Date(loja.tokenExpiraEm).getTime()
+        : 0;
+      if (expiraEm > Date.now() + TOKEN_REFRESH_MARGIN_MS) {
+        return loja.accessToken;
+      }
+    }
+    return refreshAndPersistShopToken(shopId, loja.refreshToken);
+  } catch (err) {
+    console.error(
+      `[Shopee] Erro ao forçar renovação do token da loja ${shopId}:`,
+      err
+    );
+    return null;
+  }
+}
+
+function isInvalidTokenResponse(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const { error, message } = data as { error?: unknown; message?: unknown };
+  const text = `${error ?? ""} ${message ?? ""}`.toLowerCase();
+  return (
+    text.includes("token") &&
+    (text.includes("invalid") || text.includes("expired"))
+  );
+}
+
+export async function callShopApi<T = any>(
+  path: string,
+  shopId: string,
+  accessToken: string,
+  options: {
+    method?: "GET" | "POST";
+    query?: Record<string, string | number>;
+    body?: unknown;
+  } = {}
+): Promise<T> {
+  const token = await ensureFreshAccessToken(shopId, accessToken);
+  const data = await callShopApiRaw<T>(path, shopId, token, options);
+  if (isInvalidTokenResponse(data)) {
+    const novoToken = await forceRefreshAccessToken(shopId, token);
+    if (novoToken && novoToken !== token) {
+      return callShopApiRaw<T>(path, shopId, novoToken, options);
+    }
+  }
+  return data;
+}
+
+export async function callShopApiBinary(
+  path: string,
+  shopId: string,
+  accessToken: string,
+  body: unknown
+): Promise<Buffer> {
+  const token = await ensureFreshAccessToken(shopId, accessToken);
+  try {
+    return await callShopApiBinaryRaw(path, shopId, token, body);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!isInvalidTokenResponse({ message: msg })) throw err;
+    const novoToken = await forceRefreshAccessToken(shopId, token);
+    if (!novoToken || novoToken === token) throw err;
+    return callShopApiBinaryRaw(path, shopId, novoToken, body);
+  }
 }
