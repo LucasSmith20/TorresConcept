@@ -600,7 +600,7 @@ export async function getPedidosParaAtualizarShopee(limite = 1000) {
         )
       )
     )
-    .orderBy(asc(pedidos.updatedAt))
+    .orderBy(sql`CASE WHEN ${pedidos.status} = 'despachado' AND ${pedidos.numeroRastreio} IS NULL THEN 0 ELSE 1 END`, asc(pedidos.updatedAt))
     .limit(limite);
 }
 
