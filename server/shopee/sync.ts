@@ -14,6 +14,7 @@ import {
   getShopeeLojaByShopId,
   updateShopeeLojaSincronizacao,
   getAvaliacaoByCommentId,
+  listAvaliacoesByCommentIds,
   createAvaliacaoShopee,
   updateAvaliacaoShopee,
   getConfiguracaoRespostasAvaliacao,
@@ -570,10 +571,15 @@ export async function syncAvaliacoesShopee(shopId: string) {
     }
 
     const comentarios = resp.response?.item_comment_list ?? [];
+    // Busca em lote dos já importados desta página (1 query em vez de 1 por
+    // comentário): a página inteira custava ~100 SELECTs sequenciais (~48s).
+    const mapaExistentes = new Map(
+        (await listAvaliacoesByCommentIds(comentarios.map((c) => String(c.comment_id)))).map((a) => [a.commentId, a]),
+      );
     for (const c of comentarios) {
       if (++processados % 20 === 0 && estourouPrazo()) { parcial = true; break; }
       if (!c.comment_id) continue;
-      const existente = await getAvaliacaoByCommentId(String(c.comment_id));
+      const existente = mapaExistentes.get(String(c.comment_id));
       if (existente) {
         // Reconciliação de registros já importados: a Shopee é a fonte da
         // verdade para (a) a mídia do comprador e (b) a resposta da loja
