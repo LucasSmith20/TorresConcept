@@ -1678,7 +1678,7 @@ const avaliacoesRouter = router({
           integracaoId: integracao.id,
           evento: "Sincronização de avaliações",
           status: "sucesso",
-          mensagem: "Sincronização de avaliações iniciada.",
+          mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).`,
           registrosProcessados: 0,
         });
         return result;
