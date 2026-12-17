@@ -270,6 +270,174 @@ export async function syncProdutosShopee(shopId: string) {
   return { processados: itemIds.length, novos, atualizados, variacoes };
 }
 
+type OrderDetail = {
+  order_sn: string;
+  order_status?: string;
+  total_amount?: number | string;
+  actual_shipping_fee?: number | string;
+  estimated_shipping_fee?: number | string;
+  buyer_cpf_id?: string;
+  buyer_username?: string;
+  buyer_user_id?: number;
+  invoice_data?: { number?: string; tax_id?: string };
+  package_list?: { package_number?: string }[]; shipping_carrier?: string; checkout_shipping_carrier?: string; fulfillment_type?: string;
+  
+  recipient_address?: {
+    name?: string;
+    phone?: string;
+    full_address?: string;
+    district?: string;
+    city?: string;
+    state?: string;
+    zipcode?: string;
+  };
+  item_list?: {
+    item_id?: number;
+    item_name?: string;
+    item_sku?: string;
+    model_sku?: string;
+    model_name?: string;
+    model_quantity_purchased?: number;
+    model_discounted_price?: number;
+    model_original_price?: number;
+  }[];
+};
+
+/* REGRA Entrega Rápida (16/12/2026): a Shopee devolve em order.get_order_detail (response_optional_fields: shipping_carrier, checkout_shipping_carrier, fulfillment_type) a transportadora do envio. Ajuste 16/12/2026 após a 1ª sincronização: valores reais observados no sync de 16/12/2026 09:56 (loja 945809331, 198 pedidos): {"Shopee Express":138,"Entrega Rápida":58,"Retirada pelo Comprador":2}. "Shopee Express" é o envio PADRÃO da loja (138 pedidos) e NÃO é o canal rápido; só o valor literal "Entrega Rápida" (58 pedidos) indica o canal rápido. Não basta conter "express": J&T Express e Total Express também são envio Normal. */ function classificarOpcaoEnvio(order: { shipping_carrier?: string | null; checkout_shipping_carrier?: string | null }): { opcaoEnvio: "Entrega Rápida" | "Normal"; transportadora: string | null } { const transportadora = order.shipping_carrier || order.checkout_shipping_carrier || null; const bruto = [order.shipping_carrier, order.checkout_shipping_carrier].filter(Boolean).join(" ").toLowerCase(); const ehRapida = bruto.includes("entrega rápida") || bruto.includes("entrega rapida"); return { opcaoEnvio: ehRapida ? "Entrega Rápida" : "Normal", transportadora }; } const mapearStatus = (shopeeStatus: string | undefined, statusLocalAtual: string): typeof pedidos_status_ok | null => {
+  switch (shopeeStatus) {
+    case "CANCELLED":
+      return "cancelado";
+    case "READY_TO_SHIP": case "TO_SHIP": return statusLocalAtual === "nao_pago" ? "em_separacao" : null; case "UNPAID": // READY_TO_SHIP/TO_SHIP (pedido pago, pronto para envio) recupera nao_pago para em_separacao; os demais status não regridem.
+      return statusLocalAtual === "em_separacao" ? "nao_pago" : null;
+    case "SHIPPED":
+    case "TO_CONFIRM_RECEIVE":
+    case "COMPLETED":
+      return statusLocalAtual === "despachado" || statusLocalAtual === "cancelado" ? null : "despachado";
+    default:
+      return null;
+  }
+};
+type pedidos_status_ok = "em_separacao" | "etiqueta_gerada" | "etiqueta_impressa" | "separado" | "embalado" | "despachado" | "cancelado" | "nao_pago";
+
+async function buscarRastreioShopee(shopId: string, accessToken: string, order: OrderDetail): Promise<string| undefined> {
+  const pkg = order.package_list?.[0]?.package_number;
+  try {
+    const tr = await callShopApi<{ response?: { tracking_number?: string } }>(
+      "/api/v2/logistics/get_tracking_number",
+      shopId,
+      accessToken,
+      { query: { order_sn: order.order_sn, ...(pkg ? { package_number: pkg } : {}) } }
+    );
+    return tr.response?.tracking_number || undefined;
+  } catch (erro) {
+      console.warn("[syncPedidosShopee] get_tracking_number falhou para o pedido", order.order_sn, erro);
+    return undefined;
+  }
+}
+
+type ResultadoProcessamentoPedido = {
+    resultado: "novo" | "atualizado" | "ignorado";
+  rastreioPreenchido: boolean;
+  transportadora: string | null;
+  opcaoEnvio: "EntregaRápida" | "Normal";
+};
+
+type LojaShopeeConectada = NonNullable<Awaited<ReturnType<typeof getShopeeLojaByShopId>>>;
+
+async function processarPedidoShopee(ctx: { shopId: string; loja: LojaShopeeConectada }, order: OrderDetail): Promise<ResultadoProcessamentoPedido> {
+    const { shopId, loja } = ctx;
+  const cpfCnpjComprador = order.invoice_data?.number || order.invoice_data?.tax_id || order.buyer_cpf_id || undefined;
+  const existente = await getPedidoByNumeroPedido(order.order_sn); const envio = classificarOpcaoEnvio(order); 
+
+  if (existente) {
+    const novoStatus = mapearStatus(order.order_status, existente.status);
+    const extrasAntigos = (existente.dadosExtras ?? {}) as Record<string, unknown>;
+    const nfeAntiga = (extrasAntigos.nfe ?? {}) as Record<string, unknown>;
+    const precisaRastreio =
+      !existente.numeroRastreio &&
+      (existente.status === "despachado" ||
+        existente.status === "etiqueta_gerada" ||
+        existente.status === "etiqueta_impressa" ||
+        order.order_status === "PROCESSED" ||
+        order.order_status === "RETRY_SHIP" ||
+        order.order_status === "SHIPPED" ||
+        order.order_status === "TO_CONFIRM_RECEIVE" ||
+        order.order_status === "COMPLETED");
+  const rastreio = precisaRastreio ? await buscarRastreioShopee(shopId, loja.accessToken, order) : undefined;
+    const extrasNovos: Record<string, unknown> = {
+      ...extrasAntigos,
+      shopId,
+      buyerUsername: order.buyer_username ?? extrasAntigos.buyerUsername,
+      buyerUserId: order.buyer_user_id ?? extrasAntigos.buyerUserId,
+      shopeeStatus: order.order_status, opcaoEnvio: envio.opcaoEnvio, transportadora: envio.transportadora,
+      nfe: { ...nfeAntiga, ...(cpfCnpjComprador && !nfeAntiga.cpfCnpjComprador ? { cpfCnpjComprador } : {}) },
+    };
+    const envioMudou = envio.opcaoEnvio !== extrasAntigos.opcaoEnvio || envio.transportadora !== extrasAntigos.transportadora; if (novoStatus || rastreio || envioMudou) {
+      await atualizarPedidoDaSincronizacao(order.order_sn, {
+        ...(novoStatus ? { status: novoStatus } : {}),
+        ...(novoStatus === "despachado" && !existente.dataDespacho ? { dataDespacho: new Date() } : {}),
+        ...(rastreio ? { numeroRastreio: rastreio } : {}),
+        dadosExtras: extrasNovos,
+      });
+      return { resultado: "atualizado", rastreioPreenchido: Boolean(rastreio), transportadora: envio.transportadora, opcaoEnvio: envio.opcaoEnvio };
+    } else {
+      await atualizarPedidoDaSincronizacao(order.order_sn, { dadosExtras: extrasNovos });
+      return { resultado: "ignorado", rastreioPreenchido: false, transportadora: envio.transportadora, opcaoEnvio: envio.opcaoEnvio };
+    }
+  }
+
+  const nfeExtras: NfeDadosExtras = {
+    cpfCnpjComprador,
+    cep: order.recipient_address?.zipcode,
+    bairro: order.recipient_address?.district,
+    cidade: order.recipient_address?.city,
+    uf: order.recipient_address?.state,
+    telefoneComprador: order.recipient_address?.phone,
+    valorTotalPago: order.total_amount !== undefined ? Number(order.total_amount) : undefined,
+    valorFrete: order.actual_shipping_fee !== undefined ? Number(order.actual_shipping_fee) : undefined,
+  };
+  const statusInicial = mapearStatus(order.order_status, "em_separacao") ?? "em_separacao";
+  const rastreioNovo =
+    statusInicial === "despachado" || order.order_status === "PROCESSED" || order.order_status === "RETRY_SHIP"
+    ? await buscarRastreioShopee(shopId, loja.accessToken, order)
+    : undefined;
+
+  await createPedido({
+    numeroPedido: order.order_sn,
+    clienteNome: order.recipient_address?.name,
+    clienteEndereco: order.recipient_address?.full_address,
+    plataforma: "shopee",
+    status: statusInicial,
+    ...(rastreioNovo ? { numeroRastreio: rastreioNovo } : {}),
+    ...(statusInicial === "despachado" ? { dataDespacho: new Date() } : {}),
+    skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
+    dadosExtras: { nfe: nfeExtras, shopId, buyerUsername: order.buyer_username, buyerUserId: order.buyer_user_id, shopeeStatus: order.order_status, opcaoEnvio: envio.opcaoEnvio, transportadora: envio.transportadora },
+  });
+
+  const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
+  if (pedidoCriado) {
+    for (const item of order.item_list ?? []) {
+      const skuVendido = item.model_sku || item.item_sku || undefined;
+      const produto =
+        (skuVendido ? await getProdutoBySku(skuVendido) : undefined) ??
+        (item.item_id ? await getProdutoByCodigoInterno(`SHOPEE-${item.item_id}`) : undefined);
+      await createItemPedido({
+        pedidoId: pedidoCriado.id,
+        produtoId: produto?.id,
+        skuAnuncio: skuVendido,
+        nomeProduto: item.item_name || item.model_name || undefined,
+        quantidade: item.model_quantity_purchased || 1,
+        precoUnitario: item.model_discounted_price !== undefined
+          ? String(item.model_discounted_price)
+          : item.model_original_price !== undefined
+            ? String(item.model_original_price)
+            : "0.00",
+      });
+    }
+  }
+  return { resultado: "novo", rastreioPreenchido: Boolean(rastreioNovo), transportadora: envio.transportadora, opcaoEnvio: envio.opcaoEnvio };
+}
+
 /**
  * Pulls recent orders (last 15 days) from a connected Shopee shop and
  * creates a local `pedido` for any order not yet imported.
@@ -325,167 +493,24 @@ export async function syncPedidosShopee(shopId: string) {
     return { processados: 0, novos: 0, atualizados: 0, ignorados: 0, rastreiosPreenchidos: 0, enviosPorTransportadora: {}, opcaoEnvioContagem: { "Entrega Rápida": 0, Normal: 0 } };
   }
 
-  type OrderDetail = {
-    order_sn: string;
-    order_status?: string;
-    total_amount?: number | string;
-    actual_shipping_fee?: number | string;
-    estimated_shipping_fee?: number | string;
-    buyer_cpf_id?: string;
-    buyer_username?: string;
-    buyer_user_id?: number;
-    invoice_data?: { number?: string; tax_id?: string };
-    package_list?: { package_number?: string }[]; shipping_carrier?: string; checkout_shipping_carrier?: string; fulfillment_type?: string;
-    
-    recipient_address?: {
-      name?: string;
-      phone?: string;
-      full_address?: string;
-      district?: string;
-      city?: string;
-      state?: string;
-      zipcode?: string;
-    };
-    item_list?: {
-      item_id?: number;
-      item_name?: string;
-      item_sku?: string;
-      model_sku?: string;
-      model_name?: string;
-      model_quantity_purchased?: number;
-      model_discounted_price?: number;
-      model_original_price?: number;
-    }[];
-  };
-
-  /* REGRA Entrega Rápida (16/12/2026): a Shopee devolve em order.get_order_detail (response_optional_fields: shipping_carrier, checkout_shipping_carrier, fulfillment_type) a transportadora do envio. Ajuste 16/12/2026 após a 1ª sincronização: valores reais observados no sync de 16/12/2026 09:56 (loja 945809331, 198 pedidos): {"Shopee Express":138,"Entrega Rápida":58,"Retirada pelo Comprador":2}. "Shopee Express" é o envio PADRÃO da loja (138 pedidos) e NÃO é o canal rápido; só o valor literal "Entrega Rápida" (58 pedidos) indica o canal rápido. Não basta conter "express": J&T Express e Total Express também são envio Normal. */ function classificarOpcaoEnvio(order: { shipping_carrier?: string | null; checkout_shipping_carrier?: string | null }): { opcaoEnvio: "Entrega Rápida" | "Normal"; transportadora: string | null } { const transportadora = order.shipping_carrier || order.checkout_shipping_carrier || null; const bruto = [order.shipping_carrier, order.checkout_shipping_carrier].filter(Boolean).join(" ").toLowerCase(); const ehRapida = bruto.includes("entrega rápida") || bruto.includes("entrega rapida"); return { opcaoEnvio: ehRapida ? "Entrega Rápida" : "Normal", transportadora }; } const mapearStatus = (shopeeStatus: string | undefined, statusLocalAtual: string): typeof pedidos_status_ok | null => {
-    switch (shopeeStatus) {
-      case "CANCELLED":
-        return "cancelado";
-      case "READY_TO_SHIP": case "TO_SHIP": return statusLocalAtual === "nao_pago" ? "em_separacao" : null; case "UNPAID": // READY_TO_SHIP/TO_SHIP (pedido pago, pronto para envio) recupera nao_pago para em_separacao; os demais status não regridem.
-        return statusLocalAtual === "em_separacao" ? "nao_pago" : null;
-      case "SHIPPED":
-      case "TO_CONFIRM_RECEIVE":
-      case "COMPLETED":
-        return statusLocalAtual === "despachado" || statusLocalAtual === "cancelado" ? null : "despachado";
-      default:
-        return null;
-    }
-  };
-  type pedidos_status_ok = "em_separacao" | "etiqueta_gerada" | "etiqueta_impressa" | "separado" | "embalado" | "despachado" | "cancelado" | "nao_pago";
 
   let novos = 0; let rastreiosPreenchidos = 0; const enviosPorTransportadora: Record<string, number> = {}; const opcaoEnvioContagem: Record<string, number> = { "Entrega Rápida": 0, Normal: 0 };
   let atualizados = 0;
   let ignorados = 0;
 
-  const buscarRastreio = async (order: OrderDetail): Promise<string | undefined> => {
-    const pkg = order.package_list?.[0]?.package_number;
-    try {
-      const tr = await callShopApi<{ response?: { tracking_number?: string } }>(
-        "/api/v2/logistics/get_tracking_number",
-        shopId,
-        loja.accessToken,
-        { query: { order_sn: order.order_sn, ...(pkg ? { package_number: pkg } : {}) } }
-      );
-      return tr.response?.tracking_number || undefined;
-    } catch (erro) { console.warn("[syncPedidosShopee] get_tracking_number falhou para o pedido", order.order_sn, erro);
-      return undefined;
-    }
-  };
-
-  const processarPedido = async (order: OrderDetail) => {
-    const cpfCnpjComprador = order.invoice_data?.number || order.invoice_data?.tax_id || order.buyer_cpf_id || undefined;
-    const existente = await getPedidoByNumeroPedido(order.order_sn); const envio = classificarOpcaoEnvio(order); enviosPorTransportadora[envio.transportadora ?? "sem transportadora"] = (enviosPorTransportadora[envio.transportadora ?? "sem transportadora"] ?? 0) + 1; opcaoEnvioContagem[envio.opcaoEnvio] = (opcaoEnvioContagem[envio.opcaoEnvio] ?? 0) + 1;
-
-    if (existente) {
-      const novoStatus = mapearStatus(order.order_status, existente.status);
-      const extrasAntigos = (existente.dadosExtras ?? {}) as Record<string, unknown>;
-      const nfeAntiga = (extrasAntigos.nfe ?? {}) as Record<string, unknown>;
-      const precisaRastreio =
-        !existente.numeroRastreio &&
-        (existente.status === "despachado" ||
-          existente.status === "etiqueta_gerada" ||
-          existente.status === "etiqueta_impressa" ||
-          order.order_status === "PROCESSED" ||
-          order.order_status === "RETRY_SHIP" ||
-          order.order_status === "SHIPPED" ||
-          order.order_status === "TO_CONFIRM_RECEIVE" ||
-          order.order_status === "COMPLETED");
-      const rastreio = precisaRastreio ? await buscarRastreio(order) : undefined; if (rastreio) rastreiosPreenchidos++;
-      const extrasNovos: Record<string, unknown> = {
-        ...extrasAntigos,
-        shopId,
-        buyerUsername: order.buyer_username ?? extrasAntigos.buyerUsername,
-        buyerUserId: order.buyer_user_id ?? extrasAntigos.buyerUserId,
-        shopeeStatus: order.order_status, opcaoEnvio: envio.opcaoEnvio, transportadora: envio.transportadora,
-        nfe: { ...nfeAntiga, ...(cpfCnpjComprador && !nfeAntiga.cpfCnpjComprador ? { cpfCnpjComprador } : {}) },
-      };
-      const envioMudou = envio.opcaoEnvio !== extrasAntigos.opcaoEnvio || envio.transportadora !== extrasAntigos.transportadora; if (novoStatus || rastreio || envioMudou) {
-        await atualizarPedidoDaSincronizacao(order.order_sn, {
-          ...(novoStatus ? { status: novoStatus } : {}),
-          ...(novoStatus === "despachado" && !existente.dataDespacho ? { dataDespacho: new Date() } : {}),
-          ...(rastreio ? { numeroRastreio: rastreio } : {}),
-          dadosExtras: extrasNovos,
-        });
-        atualizados += 1;
-      } else {
-        await atualizarPedidoDaSincronizacao(order.order_sn, { dadosExtras: extrasNovos });
-        ignorados += 1;
-      }
-      return;
-    }
-
-    const nfeExtras: NfeDadosExtras = {
-      cpfCnpjComprador,
-      cep: order.recipient_address?.zipcode,
-      bairro: order.recipient_address?.district,
-      cidade: order.recipient_address?.city,
-      uf: order.recipient_address?.state,
-      telefoneComprador: order.recipient_address?.phone,
-      valorTotalPago: order.total_amount !== undefined ? Number(order.total_amount) : undefined,
-      valorFrete: order.actual_shipping_fee !== undefined ? Number(order.actual_shipping_fee) : undefined,
+  // O processamento unitário vive no nível do módulo (processarPedidoShopee)
+    // para ser reusado pela sync em lote e pela reação aos pushes da Shopee.
+    // Aqui ele é embrulhado só para agregar os contadores desta rodada.
+    const processarPedido = async (order: OrderDetail) => {
+          const r = await processarPedidoShopee({ shopId, loja }, order);
+          enviosPorTransportadora[r.transportadora ?? "sem transportadora"] =
+                  (enviosPorTransportadora[r.transportadora ?? "sem transportadora"] ?? 0) + 1;
+          opcaoEnvioContagem[r.opcaoEnvio] = (opcaoEnvioContagem[r.opcaoEnvio] ?? 0) + 1;
+          if (r.resultado === "novo") novos += 1;
+          else if (r.resultado === "atualizado") atualizados += 1;
+          else ignorados += 1;
+          if (r.rastreioPreenchido) rastreiosPreenchidos += 1;
     };
-    const statusInicial = mapearStatus(order.order_status, "em_separacao") ?? "em_separacao";
-    const rastreioNovo =
-      statusInicial === "despachado" || order.order_status === "PROCESSED" || order.order_status === "RETRY_SHIP"
-        ? await buscarRastreio(order)
-        : undefined; if (rastreioNovo) rastreiosPreenchidos++;
-
-    await createPedido({
-      numeroPedido: order.order_sn,
-      clienteNome: order.recipient_address?.name,
-      clienteEndereco: order.recipient_address?.full_address,
-      plataforma: "shopee",
-      status: statusInicial,
-      ...(rastreioNovo ? { numeroRastreio: rastreioNovo } : {}),
-      ...(statusInicial === "despachado" ? { dataDespacho: new Date() } : {}),
-      skuPrincipal: order.item_list?.[0]?.item_sku || undefined,
-      dadosExtras: { nfe: nfeExtras, shopId, buyerUsername: order.buyer_username, buyerUserId: order.buyer_user_id, shopeeStatus: order.order_status, opcaoEnvio: envio.opcaoEnvio, transportadora: envio.transportadora },
-    });
-
-    const pedidoCriado = await getPedidoByNumeroPedido(order.order_sn);
-    if (pedidoCriado) {
-      for (const item of order.item_list ?? []) {
-        const skuVendido = item.model_sku || item.item_sku || undefined;
-        const produto =
-          (skuVendido ? await getProdutoBySku(skuVendido) : undefined) ??
-          (item.item_id ? await getProdutoByCodigoInterno(`SHOPEE-${item.item_id}`) : undefined);
-        await createItemPedido({
-          pedidoId: pedidoCriado.id,
-          produtoId: produto?.id,
-          skuAnuncio: skuVendido,
-          nomeProduto: item.item_name || item.model_name || undefined,
-          quantidade: item.model_quantity_purchased || 1,
-          precoUnitario: item.model_discounted_price !== undefined
-            ? String(item.model_discounted_price)
-            : item.model_original_price !== undefined
-              ? String(item.model_original_price)
-              : "0.00",
-        });
-      }
-    }
-    novos += 1;
-  };
 
   // 2) Detalhes em lotes de 50, processando 10 pedidos por vez
   for (let i = 0; i < orderSns.length; i += 50) {
@@ -695,4 +720,35 @@ export async function syncConversasShopeeChat(shopId: string) {
   }
 
   return { conversas: conversas.length, novasMensagens, respondidasPeloBot };
+}
+
+/**
+   * Atualiza UM pedido a partir de um evento em tempo real (push da Shopee):
+   * busca o detalhe só dele e passa pelo mesmo processarPedidoShopee da sync
+   * em lote. Usada pela reação automática em server/_core/shopeeRoutes.ts.
+   * Não mexe em ultimaSincPedidos nem no financeiro — a sync periódica segue
+   * sendo a fonte de verdade e cobre o restante.
+   */
+export async function atualizarPedidoShopeePorEvento(shopId: string, orderSn: string) {
+    const loja = await getShopeeLojaByShopId(shopId);
+    if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
+
+    const detailResp = await callShopApi<{
+          response?: { order_list?: OrderDetail[]};
+          error?: string;
+          message?: string;
+    }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
+          query: {
+                  order_sn_list: orderSn,
+                  response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data,buyer_username,buyer_user_id,package_list,shipping_carrier,checkout_shipping_carrier,fulfillment_type",
+          },
+    });
+    if (detailResp.error) {
+          throw new Error(`Shopee order.get_order_detail: ${detailResp.message ?? detailResp.error}`);
+    }
+    const order = detailResp.response?.order_list?.[0];
+    if (!order) return { encontrado: false as const };
+
+    const r = await processarPedidoShopee({ shopId, loja }, order);
+    return { encontrado: true as const, ...r };
 }
