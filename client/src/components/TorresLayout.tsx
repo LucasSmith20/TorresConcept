@@ -1,6 +1,6 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { BarChart3, Box, ChevronLeft, ChevronRight, Clock, Code2, FileText, Home, LineChart, LogOut, Package, PackageCheck, Plug, Receipt, RefreshCw, ShoppingBag, Star, Tag, Truck, Users, Menu, MessageCircle, MessageSquare, Wallet } from "lucide-react";
+import { BarChart3, Box, ChevronLeft, ChevronRight, Clock, Code2, FileText, FlaskConical, Home, LineChart, LogOut, Package, PackageCheck, Plug, Receipt, RefreshCw, ShoppingBag, Star, Tag, Truck, Users, Menu, MessageCircle, MessageSquare, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -9,7 +9,7 @@ interface NavItem{href:string;label:string;icon:typeof Home;adminOnly?:boolean;m
 const navGroups:{section:string;items:NavItem[]}[]=[
 {section:"Operação",items:[{href:"/dashboard",label:"Dashboard",icon:Home,modulo:"dashboard"},{href:"/etiquetas",label:"Etiquetas",icon:Tag,modulo:"etiquetas"},{href:"/expedicao",label:"Expedição",icon:Truck,modulo:"expedicao"},{href:"/atendimento",label:"Atendimento",icon:MessageSquare,modulo:"atendimento"},{href:"/produtos",label:"Produtos",icon:Box,modulo:"produtos"},{href:"/estoque",label:"Estoque",icon:PackageCheck,modulo:"estoque"},{href:"/recompras",label:"Recompras",icon:RefreshCw,modulo:"recompras"}]},
 {section:"Financeiro",items:[{href:"/analise",label:"Análise & Insights",icon:LineChart,adminOnly:true},{href:"/financeiro",label:"Financeiro",icon:Wallet,adminOnly:true},{href:"/financeiro-shopee",label:"Financeiro Shopee",icon:ShoppingBag,adminOnly:true},{href:"/pagamentos",label:"Folha de Pagamento",icon:Package,adminOnly:true},{href:"/notas-fiscais",label:"Notas Fiscais",icon:Receipt,adminOnly:true}]},
-{section:"Plataforma",items:[{href:"/integracoes",label:"Integrações",icon:Plug,adminOnly:true},{href:"/reputacao",label:"Reputação",icon:Star,adminOnly:true},{href:"/api",label:"API",icon:Code2,adminOnly:true}]},
+{section:"Plataforma",items:[{href:"/integracoes",label:"Integrações",icon:Plug,adminOnly:true},{href:"/simulacao-writeback",label:"Simulação Write-back",icon:FlaskConical,adminOnly:true},{href:"/reputacao",label:"Reputação",icon:Star,adminOnly:true},{href:"/api",label:"API",icon:Code2,adminOnly:true}]},
 {section:"Equipa",items:[{href:"/ponto",label:"Meu Ponto",icon:Clock,modulo:"ponto"},{href:"/chat",label:"Chat da Equipa",icon:MessageCircle,modulo:"chat"},{href:"/ponto-admin",label:"Ponto (Admin)",icon:BarChart3,adminOnly:true},{href:"/usuarios",label:"Usuários",icon:Users,adminOnly:true}]},
 {section:"Cadastros",items:[{href:"/fornecedores",label:"Fornecedores",icon:ShoppingBag,modulo:"fornecedores"},{href:"/recibos",label:"Recibos",icon:FileText,modulo:"recibos"}]}];
 interface TorresLayoutProps{children:React.ReactNode;title?:string;subtitle?:string;filtroLoja?:"ativo"|"compartilhado";}
