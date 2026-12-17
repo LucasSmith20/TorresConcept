@@ -311,8 +311,16 @@ export interface ShopeeConversation {
   conversation_id: number | string;
   to_id?: number;
   to_name?: string;
-  last_message_id?: string;
-  last_message_content?: { text?: string };
+      // ATENÇÃO: na resposta de get_conversation_list os campos da última
+    // mensagem usam o prefixo "latest_" (latest_message_id,
+    // latest_message_content, latest_message_type) — NÃO existe
+    // "last_message_id" na resposta (só "last_read_message_id", que é a
+    // última mensagem lida). A sonda incremental da sync depende destes
+    // nomes exatos; ver patch v3.
+  latest_message_id?: string;
+
+latest_message_content?: { text?: string };
+    latest_message_type?: string;
   latest_message_from_id?: number;
   unread_count?: number;
 }
