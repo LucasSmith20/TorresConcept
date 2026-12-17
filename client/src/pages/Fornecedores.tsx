@@ -117,7 +117,7 @@ export default function Fornecedores() {
               {fornecedores?.length === 0 ? "Nenhum fornecedor cadastrado." : "Nenhum fornecedor encontrado."}
             </p>
           </div>
-        ) : (
+        ) : (<>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {pag.itensPagina.map((f) => (
               <div key={f.id} className="card-premium p-5 flex flex-col gap-3 hover:border-primary/30 transition-all">
@@ -170,8 +170,8 @@ export default function Fornecedores() {
             ))}
           </div>
     <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
-        )}
-      </div>
+        </>)}
+    </div>
     </TorresLayout>
   );
 }
