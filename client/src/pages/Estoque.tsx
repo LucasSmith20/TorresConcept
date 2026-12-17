@@ -256,7 +256,7 @@ export default function Estoque() {
           </>
         )}
 
-        {activeTab === "movimentacoes" && (
+        {activeTab === "movimentacoes" && (<>
           <div className="card-premium overflow-hidden">
             <div className="flex items-center gap-2 p-4 border-b border-border">
               <History size={16} className="text-muted-foreground" />
@@ -316,6 +316,7 @@ export default function Estoque() {
             </div>
           </div>
     <Paginacao pagina={pagMov.pagina} totalPaginas={pagMov.totalPaginas} onPaginaChange={pagMov.setPagina} porPagina={pagMov.porPagina} onPorPaginaChange={pagMov.setPorPagina} inicio={pagMov.inicio} fim={pagMov.fim} total={pagMov.total} />
+      </>
         )}
       </div>
     </TorresLayout>
