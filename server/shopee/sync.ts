@@ -774,11 +774,11 @@ export async function syncConversasShopeeChat(shopId: string) {
           getMensagemShopeeByMessageId(String(conv.latest_message_id)),
           getConversaByConversationId(conversationId),
         ]);
-      const marcadorIgual =
+      if (!conversaExistente) return { conv, processar: true };
+        const marcadorIgual =
                 conversaExistente.ultimaMensagemIdSincronizada != null &&
                 conversaExistente.ultimaMensagemIdSincronizada === String(conv.latest_message_id);
               if (!marcadorIgual && !ultimaConhecida) return { conv, processar: true };
-        if (!conversaExistente) return { conv, processar: true };
 
         // Refresh leve (só banco): mantém naoLidas e o nome do comprador
         // frescos sem chamar a Shopee. ultimaMensagem/status/pedido ficam
