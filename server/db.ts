@@ -1508,6 +1508,12 @@ export async function getAvaliacaoByCommentId(commentId: string) {
   return result[0];
 }
 
+export async function listAvaliacoesByCommentIds(commentIds: string[]) {
+  const db = await getDb();
+  if (!db || commentIds.length === 0) return [];
+  return db.select().from(avaliacoesShopee).where(inArray(avaliacoesShopee.commentId, commentIds));
+}
+
 export async function createAvaliacaoShopee(data: InsertAvaliacaoShopee) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
