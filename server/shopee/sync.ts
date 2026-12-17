@@ -546,6 +546,12 @@ export async function syncPedidosShopee(shopId: string) {
  * gera uma sugestão de resposta a partir dos modelos configurados —
  * fica pendente de revisão do admin, nunca publica sozinho.
  */
+
+// A Shopee não garante a ordem das URLs de mídia entre chamadas: comparar
+// as listas como CONJUNTO (ordenadas), senão avaliações com 2+ fotos/vídeos
+// "mudam" a cada rodada e a sync nunca converge (parada antecipada morta)
+const mesmaListaMidia = (a: string[], b: string[]) =>
+    JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 export async function syncAvaliacoesShopee(shopId: string) {
   const loja = await getShopeeLojaByShopId(shopId);
   if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
@@ -594,8 +600,8 @@ export async function syncAvaliacoesShopee(shopId: string) {
           respostaStatus?: "enviada";
           respostaLoja?: string;
         } = {};
-        if (JSON.stringify(existente.imagens ?? []) !== JSON.stringify(imagensNovas)) patchExistente.imagens = imagensNovas;
-        if (JSON.stringify(existente.videos ?? []) !== JSON.stringify(videosNovos)) patchExistente.videos = videosNovos;
+        if (!mesmaListaMidia(existente.imagens ?? [], imagensNovas)) patchExistente.imagens = imagensNovas;
+        if (!mesmaListaMidia(existente.videos ?? [], videosNovos)) patchExistente.videos = videosNovos;
         if (c.comment_reply?.reply && existente.respostaStatus !== "enviada" && existente.respostaStatus !== "dispensada") {
           patchExistente.respostaStatus = "enviada";
           patchExistente.respostaLoja = c.comment_reply.reply;
