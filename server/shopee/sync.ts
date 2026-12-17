@@ -403,7 +403,14 @@ export async function syncPedidosShopee(shopId: string) {
       const nfeAntiga = (extrasAntigos.nfe ?? {}) as Record<string, unknown>;
       const precisaRastreio =
         !existente.numeroRastreio &&
-        (existente.status === "despachado" || order.order_status === "SHIPPED" || order.order_status === "TO_CONFIRM_RECEIVE" || order.order_status === "COMPLETED");
+        (existente.status === "despachado" ||
+          existente.status === "etiqueta_gerada" ||
+          existente.status === "etiqueta_impressa" ||
+          order.order_status === "PROCESSED" ||
+          order.order_status === "RETRY_SHIP" ||
+          order.order_status === "SHIPPED" ||
+          order.order_status === "TO_CONFIRM_RECEIVE" ||
+          order.order_status === "COMPLETED");
       const rastreio = precisaRastreio ? await buscarRastreio(order) : undefined; if (rastreio) rastreiosPreenchidos++;
       const extrasNovos: Record<string, unknown> = {
         ...extrasAntigos,
@@ -440,7 +447,9 @@ export async function syncPedidosShopee(shopId: string) {
     };
     const statusInicial = mapearStatus(order.order_status, "em_separacao") ?? "em_separacao";
     const rastreioNovo =
-      statusInicial === "despachado" ? await buscarRastreio(order) : undefined; if (rastreioNovo) rastreiosPreenchidos++;
+      statusInicial === "despachado" || order.order_status === "PROCESSED" || order.order_status === "RETRY_SHIP"
+        ? await buscarRastreio(order)
+        : undefined; if (rastreioNovo) rastreiosPreenchidos++;
 
     await createPedido({
       numeroPedido: order.order_sn,
