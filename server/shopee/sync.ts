@@ -557,8 +557,13 @@ export async function syncAvaliacoesShopee(shopId: string) {
   let atualizados = 0;
   let paginas = 0;
   const MAX_PAGINAS = 10; // limite de segurança para lojas com muito histórico
+  let parcial = false;
+  let processados = 0;
+  const inicio = Date.now();
+  const estourouPrazo = () => Date.now() - inicio > PRAZO_SYNC_AVALIACOES_MS;
 
   do {
+    if (paginas > 0 && estourouPrazo()) { parcial = true; break; }
     const resp = await getComments(shopId, loja.accessToken, { cursor, pageSize: 100 });
     if (resp.error) {
       throw new Error(`Shopee product.get_comment: ${resp.message ?? resp.error}`);
@@ -566,6 +571,7 @@ export async function syncAvaliacoesShopee(shopId: string) {
 
     const comentarios = resp.response?.item_comment_list ?? [];
     for (const c of comentarios) {
+      if (++processados % 20 === 0 && estourouPrazo()) { parcial = true; break; }
       if (!c.comment_id) continue;
       const existente = await getAvaliacaoByCommentId(String(c.comment_id));
       if (existente) {
@@ -636,13 +642,14 @@ export async function syncAvaliacoesShopee(shopId: string) {
         dataAvaliacao: c.create_time ? new Date(c.create_time * 1000) : undefined,
       });
       novos++; novosNaPagina++; } cursor = resp.response?.next_cursor ?? "";
+if (parcial) break;
     paginas++; // Página sem nenhuma novidade (nem insert nem reconciliação) =>
     // todo o restante do histórico já está conferido — pode parar.
     if (novosNaPagina === 0 && atualizadosNaPagina === 0) break; novosNaPagina = 0;
     atualizadosNaPagina = 0; if (!resp.response?.more || !cursor) break;
   } while (paginas < MAX_PAGINAS);
 
-  return { novos, atualizados, paginas };
+  return { novos, atualizados, paginas, parcial };
 }
 
 /**
@@ -656,6 +663,7 @@ export async function syncAvaliacoesShopee(shopId: string) {
  */
 const CONCORRENCIA_CONVERSAS_CHAT = 5;
 const PRAZO_SYNC_CHAT_MS = 45_000;
+const PRAZO_SYNC_AVALIACOES_MS = 45_000;
 
 type ResultadoConversaChat = { novasMensagens: number; respondidasPeloBot: number };
 
