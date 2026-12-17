@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
+import { waitUntil } from "@vercel/functions";
 import { buildAuthorizationUrl, exchangeCodeForToken } from "../shopee/client";
+import { atualizarPedidoShopeePorEvento } from "../shopee/sync";
 import { getOrCreateIntegracaoShopee, registrarLogIntegracao, upsertShopeeLoja } from "../db";
 import { ENV } from "./env";
 import { sdk } from "./sdk";
@@ -64,6 +66,64 @@ async function registrarPushShopee(
   } catch (error) {
     console.error("[shopee push] Falha ao registrar log do push:", error);
   }
+}
+
+// ------------------------------------------------------------------------------
+// Reação automática aos pushes de PEDIDO (codes 3, 4, 15, 30, 37, 47):
+// além de registrar o evento, o servidor busca o detalhe daquele pedido na
+// Shopee e atualiza status/rastreio na hora, pelo mesmo caminho da sync
+// (atualizarPedidoShopeePorEvento). Os demais mecanismos (estoque, preço,
+// promoção, violação etc.) continuam apenas registrados nesta rodada.
+// ------------------------------------------------------------------------------
+const CODIGOS_PUSH_PEDIDO = new Set([3, 4, 15, 30, 37, 47]);
+
+function orderSnDoPush(body: ShopeePushBody): string | undefined {
+    const dados = body.data && typeof body.data === "object" ? (body.data as Record<string, unknown>) : {};
+    const bruto = dados.ordersn ?? dados.order_sn;
+    return typeof bruto === "string" && bruto ? bruto : undefined;
+}
+
+// Deduplicação simples em memória: os pushes de um mesmo pedido chegam em
+// rajada (status + rastreio + pacote em segundos). Uma janela de 60s por
+// order_sn evita repetir a mesma busca de detalhe. O mapa vive na instância
+// serverless e recomeça vazio numa instância nova — sem risco, porque a
+// atualização é idempotente (só grava o que mudou).
+const REACAO_PUSH_JANELA_MS = 60_000;
+const reacoesPushRecentes = new Map<string, number>();
+
+function reacaoPushDuplicada(orderSn: string): boolean {
+    const agora = Date.now();
+    for (const [sn, quando] of reacoesPushRecentes) {
+          if (agora - quando > REACAO_PUSH_JANELA_MS) reacoesPushRecentes.delete(sn);
+    }
+    if (agora - (reacoesPushRecentes.get(orderSn) ?? 0) < REACAO_PUSH_JANELA_MS) return true;
+    reacoesPushRecentes.set(orderSn, agora);
+    return false;
+}
+
+// Roda em segundo plano (waitUntil): nunca atrasa nem derruba a resposta
+// 200 do push. O desfecho fica registrado em logs_integracao como
+// "<evento>.reacao", ao lado do registro do próprio evento.
+async function reagirPushPedidoShopee(evento: string, shopId: string, orderSn: string): Promise<void> {
+    try {
+          const r = await atualizarPedidoShopeePorEvento(shopId, orderSn);
+          if (!r.encontrado) {
+                  await registrarPushShopee(`${evento}.reacao`, "aviso", `Reação ao push: pedido ${orderSn} não retornou no detalhe da Shopee; nada foi alterado.`);
+                  return;
+          }
+          await registrarPushShopee(
+                  `${evento}.reacao`,
+                  "sucesso",
+                  `Reação ao push: pedido ${orderSn} ${r.resultado === "novo" ? "importado" : r.resultado === "atualizado" ? "atualizado" : "sem mudança"}${r.rastreioPreenchido ? "; rastreio preenchido" : ""}.`,
+                );
+    } catch (error) {
+          console.error("[shopee push] Falha na reação ao push de pedido:", error);
+          await registrarPushShopee(
+                  `${evento}.reacao`,
+                  "erro",
+                  `Reação ao push: falha ao atualizar o pedido ${orderSn}: ${error instanceof Error ? error.message : String(error)}.`,
+                );
+    }
 }
 
 // Valida a assinatura HMAC do push da Shopee.
@@ -343,6 +403,15 @@ export function registerShopeeRoutes(app: Express) {
         : resumo;
     console.log(`[shopee push] Evento recebido: ${evento}; shop_id=${shopId ?? "?"}; timestamp=${body.timestamp ?? "?"}.`);
     await registrarPushShopee(evento, status, mensagem);
+        // Reação automática: pushes de pedido (e só da loja live — status
+        // "sucesso") agendam a atualização direcionada do pedido em segundo
+        // plano. A resposta continua sendo o 200 imediato de sempre.
+        if (status === "sucesso" && typeof body.code === "number" && CODIGOS_PUSH_PEDIDO.has(body.code)) {
+                const orderSn = orderSnDoPush(body);
+                if (orderSn && !reacaoPushDuplicada(orderSn)) {
+                          waitUntil(reagirPushPedidoShopee(evento, SHOPEE_LIVE_SHOP_ID, orderSn));
+                }
+        }
     // A Shopee considera sucesso apenas HTTP 200 com corpo vazio.
     res.status(200).end();
   });
