@@ -457,8 +457,7 @@ export async function syncPedidosShopee(shopId: string) {
   const desdeMs = (loja.ultimaSincPedidos ? loja.ultimaSincPedidos.getTime() : Date.now() - 15 * 24 * 60 * 60 * 1000) - 2 * 60 * 60 * 1000;
   const timeFrom = Math.max(quinzeDiasAtras, Math.floor(desdeMs / 1000));
   {
-    let cursor = ""; let novosNaPagina = 0;
-    for (let guarda = 0; guarda < 20; guarda++) {
+    let cursor = ""; for (let guarda = 0; guarda < 20; guarda++) {
       const listResp = await callShopApi<{
         response?: { order_list?: { order_sn: string }[]; more?: boolean; next_cursor?: string };
         error?: string;
