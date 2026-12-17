@@ -1,6 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { TRPCError } from "@trpc/server";
 import bcrypt from "bcryptjs";
+import { waitUntil } from "@vercel/functions";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
@@ -1692,6 +1693,41 @@ const avaliacoesRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
       }
     }),
+  sincronizar: protectedProcedure
+    .input(z.object({ shopId: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      // Responde na hora e roda em segundo plano (waitUntil): a sync de chat
+      // é lenta por natureza (latência da Shopee) e estourava os 60s da
+      // função quando rodava dentro da requisição. O início fica registrado
+      // já (mesmo padrão do Patch B das avaliações) e o resultado é gravado
+      // por executarSincronizacaoAtendimentoEmSegundoPlano.
+      if (sincronizacoesAtendimentoEmAndamento.has(input.shopId)) {
+        return { iniciado: false, jaEmAndamento: true };
+      }
+      sincronizacoesAtendimentoEmAndamento.add(input.shopId);
+      try {
+        const integracao = await getOrCreateIntegracaoShopee();
+        await registrarLogIntegracao({
+          integracaoId: integracao.id,
+          evento: `Sincronização de atendimento (loja ${input.shopId})`,
+          status: "sucesso",
+          mensagem: "Sincronização de atendimento iniciada.",
+          registrosProcessados: 0,
+        });
+        const trabalho = executarSincronizacaoAtendimentoEmSegundoPlano(integracao.id, input.shopId);
+        try {
+          waitUntil(trabalho);
+        } catch {
+          // Fora do ambiente Vercel (dev local), waitUntil pode não estar
+          // disponível: mantém o trabalho rodando em melhor esforço.
+          void trabalho;
+        }
+        return { iniciado: true, jaEmAndamento: false };
+      } catch (err) {
+        sincronizacoesAtendimentoEmAndamento.delete(input.shopId);
+        throw err;
+      }
+    }),
   responder: protectedProcedure
     .input(z.object({ id: z.number(), texto: z.string().min(1).max(1000) }))
     .mutation(async ({ input, ctx }) => {
@@ -1764,6 +1800,47 @@ const chatRouter = router({ enviarAudio: protectedProcedure.input(z.object({ aud
 });
 
 // ─── ATENDIMENTO (chat com compradores da Shopee) ──────────────────────────────
+// Sincronização de atendimento em segundo plano (waitUntil, mesmo padrão da
+// reação aos pushes em server/_core/shopeeRoutes.ts): o clique responde na
+// hora e o trabalho continua na função até terminar ou até a sync parar pelo
+// prazo interno dela — o desfecho (sucesso/erro, com contadores) é SEMPRE
+// gravado aqui no Registo de Sincronizações. A guarda em memória evita duas
+// syncs simultâneas da mesma loja por clique duplo; ela vive na instância
+// serverless (instância nova começa vazia — risco residual benigno, porque
+// mensagens e conversas têm chave única e os upserts são idempotentes).
+const sincronizacoesAtendimentoEmAndamento = new Set<string>();
+
+async function executarSincronizacaoAtendimentoEmSegundoPlano(integracaoId: number, shopId: string) {
+  try {
+    const result = await syncConversasShopeeChat(shopId);
+    await registrarLogIntegracao({
+      integracaoId,
+      evento: `Sincronização de atendimento (loja ${shopId})`,
+      status: "sucesso",
+      mensagem:
+        `${result.novasMensagens} mensagem(ns) nova(s), ${result.respondidasPeloBot} respondida(s) pelo bot, ` +
+        `de ${result.conversas} conversa(s) (${result.processadas} processada(s), ${result.ignoradasSemMudanca} sem mudança).` +
+        (result.comErro > 0 ? ` ${result.comErro} conversa(s) com erro — tentam de novo na próxima rodada.` : "") +
+        (result.parcial
+          ? ` Sincronização parcial: ${result.restantes} conversa(s) restante(s)${result.listaIncompleta ? " e a lista não foi toda lida" : ""} — sincronize de novo para continuar de onde parou.`
+          : ""),
+      registrosProcessados: result.novasMensagens,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[atendimento] Falha na sincronização em segundo plano:", err);
+    await registrarLogIntegracao({
+      integracaoId,
+      evento: `Sincronização de atendimento (loja ${shopId})`,
+      status: "erro",
+      mensagem: msg,
+      registrosProcessados: 0,
+    }).catch(() => { /* nem o log de erro pode derrubar o segundo plano */ });
+  } finally {
+    sincronizacoesAtendimentoEmAndamento.delete(shopId);
+  }
+}
+
 const atendimentoRouter = router({
   listarConversas: protectedProcedure
     .input(z.object({ statusAtendimento: z.string().optional() }).optional())
@@ -1778,27 +1855,36 @@ const atendimentoRouter = router({
   sincronizar: protectedProcedure
     .input(z.object({ shopId: z.string() }))
     .mutation(async ({ input, ctx }) => {
-      const integracao = await getOrCreateIntegracaoShopee();
+      // Responde na hora e roda em segundo plano (waitUntil): a sync de chat
+      // é lenta por natureza (latência da Shopee) e estourava os 60s da
+      // função quando rodava dentro da requisição. O início fica registrado
+      // já (mesmo padrão do Patch B das avaliações) e o resultado é gravado
+      // por executarSincronizacaoAtendimentoEmSegundoPlano.
+      if (sincronizacoesAtendimentoEmAndamento.has(input.shopId)) {
+        return { iniciado: false, jaEmAndamento: true };
+      }
+      sincronizacoesAtendimentoEmAndamento.add(input.shopId);
       try {
-        const result = await syncConversasShopeeChat(input.shopId);
+        const integracao = await getOrCreateIntegracaoShopee();
         await registrarLogIntegracao({
           integracaoId: integracao.id,
           evento: `Sincronização de atendimento (loja ${input.shopId})`,
           status: "sucesso",
-          mensagem: `${result.novasMensagens} mensagem(ns) nova(s), ${result.respondidasPeloBot} respondida(s) pelo bot, de ${result.conversas} conversa(s).`,
-          registrosProcessados: result.novasMensagens,
-        });
-        return result;
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await registrarLogIntegracao({
-          integracaoId: integracao.id,
-          evento: `Sincronização de atendimento (loja ${input.shopId})`,
-          status: "erro",
-          mensagem: msg,
+          mensagem: "Sincronização de atendimento iniciada.",
           registrosProcessados: 0,
         });
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+        const trabalho = executarSincronizacaoAtendimentoEmSegundoPlano(integracao.id, input.shopId);
+        try {
+          waitUntil(trabalho);
+        } catch {
+          // Fora do ambiente Vercel (dev local), waitUntil pode não estar
+          // disponível: mantém o trabalho rodando em melhor esforço.
+          void trabalho;
+        }
+        return { iniciado: true, jaEmAndamento: false };
+      } catch (err) {
+        sincronizacoesAtendimentoEmAndamento.delete(input.shopId);
+        throw err;
       }
     }),
   responder: protectedProcedure
