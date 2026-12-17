@@ -1,5 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,8 @@ export default function NotasFiscais() {
 
   const utils = trpc.useUtils();
   const { data: notas, isLoading } = trpc.nfe.listar.useQuery();
+  const pag = usePaginacao(notas ?? [], { resetKey: tab });
+
   const { data: config, isLoading: configLoading } = trpc.nfe.configuracao.get.useQuery();
 
   const [form, setForm] = useState<Record<string, string | number>>({});
@@ -203,7 +206,7 @@ export default function NotasFiscais() {
                     ) : !notas?.length ? (
                       <tr><td colSpan={7} className="text-center py-12 text-muted-foreground text-sm">Nenhuma nota fiscal emitida ainda. Emita pela tela de Expedição.</td></tr>
                     ) : (
-                      notas.map((nota) => {
+                      pag.itensPagina.map((nota) => {
                         const statusConf = STATUS_CONFIG[nota.status] ?? STATUS_CONFIG.processando;
                         const StatusIcon = statusConf.icon;
                         return (
@@ -275,6 +278,7 @@ export default function NotasFiscais() {
                 </table>
               </div>
             </div>
+    <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
           </>
         )}
 
