@@ -1,5 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,9 @@ export default function Financeiro() {
   const { data: resumo, isLoading: loadingResumo } = trpc.financeiro.resumo.useQuery();
   const { data: contasPagar, isLoading: loadingPagar } = trpc.financeiro.contasPagar.list.useQuery();
   const { data: contasReceber, isLoading: loadingReceber } = trpc.financeiro.contasReceber.list.useQuery();
+
+  const pagPagar = usePaginacao(contasPagar ?? [], { resetKey: tab });
+  const pagReceber = usePaginacao(contasReceber ?? [], { resetKey: tab });
 
   const invalidateAll = () => {
     utils.financeiro.resumo.invalidate();
@@ -291,7 +295,7 @@ export default function Financeiro() {
                     ) : !contasPagar?.length ? (
                       <tr><td colSpan={6} className="text-center py-10 text-muted-foreground text-sm">Nenhuma conta a pagar registada</td></tr>
                     ) : (
-                      contasPagar.map((c) => (
+                      pagPagar.itensPagina.map((c) => (
                         <tr key={c.id} className="hover:bg-muted/30 transition-colors">
                           <td className="px-4 py-3 text-xs font-medium text-foreground">{c.descricao}</td>
                           <td className="px-4 py-3 text-xs text-muted-foreground hidden sm:table-cell">{c.categoria}</td>
@@ -321,6 +325,7 @@ export default function Financeiro() {
                 </table>
               </div>
             </div>
+    <Paginacao pagina={pagPagar.pagina} totalPaginas={pagPagar.totalPaginas} onPaginaChange={pagPagar.setPagina} porPagina={pagPagar.porPagina} onPorPaginaChange={pagPagar.setPorPagina} inicio={pagPagar.inicio} fim={pagPagar.fim} total={pagPagar.total} />
           </>
         )}
 
@@ -353,7 +358,7 @@ export default function Financeiro() {
                     ) : !contasReceber?.length ? (
                       <tr><td colSpan={6} className="text-center py-10 text-muted-foreground text-sm">Nenhuma conta a receber registada</td></tr>
                     ) : (
-                      contasReceber.map((c) => (
+                      pagReceber.itensPagina.map((c) => (
                         <tr key={c.id} className="hover:bg-muted/30 transition-colors">
                           <td className="px-4 py-3 text-xs font-medium text-foreground">{c.descricao}</td>
                           <td className="px-4 py-3 text-xs text-muted-foreground hidden sm:table-cell">{c.clienteNome ?? "—"}</td>
@@ -383,6 +388,7 @@ export default function Financeiro() {
                 </table>
               </div>
             </div>
+    <Paginacao pagina={pagReceber.pagina} totalPaginas={pagReceber.totalPaginas} onPaginaChange={pagReceber.setPagina} porPagina={pagReceber.porPagina} onPorPaginaChange={pagReceber.setPorPagina} inicio={pagReceber.inicio} fim={pagReceber.fim} total={pagReceber.total} />
           </>
         )}
       </div>
