@@ -15,6 +15,7 @@ import {
   updateShopeeLojaSincronizacao,
   getAvaliacaoByCommentId,
   createAvaliacaoShopee,
+  updateAvaliacaoShopee,
   getConfiguracaoRespostasAvaliacao,
   upsertConversaShopee,
   getConversaByConversationId,
@@ -551,12 +552,14 @@ export async function syncAvaliacoesShopee(shopId: string) {
   const config = await getConfiguracaoRespostasAvaliacao();
 
   let cursor = ""; let novosNaPagina = 0;
+    let atualizadosNaPagina = 0;
   let novos = 0;
+  let atualizados = 0;
   let paginas = 0;
   const MAX_PAGINAS = 10; // limite de segurança para lojas com muito histórico
 
   do {
-    const resp = await getComments(shopId, loja.accessToken, { cursor, pageSize: 50 });
+    const resp = await getComments(shopId, loja.accessToken, { cursor, pageSize: 100 });
     if (resp.error) {
       throw new Error(`Shopee product.get_comment: ${resp.message ?? resp.error}`);
     }
@@ -565,7 +568,34 @@ export async function syncAvaliacoesShopee(shopId: string) {
     for (const c of comentarios) {
       if (!c.comment_id) continue;
       const existente = await getAvaliacaoByCommentId(String(c.comment_id));
-      if (existente) continue;
+      if (existente) {
+        // Reconciliação de registros já importados: a Shopee é a fonte da
+        // verdade para (a) a mídia do comprador e (b) a resposta da loja
+        // dada direto na Central do Vendedor/app. Só grava quando algo
+        // mudou — e nunca desfaz "enviada" (resposta que saiu daqui)
+        // nem "dispensada" (decisão do admin).
+        const imagensNovas = c.media?.image_url_list ?? [];
+        const videosNovos = c.media?.video_url_list ?? [];
+        const patchExistente: {
+          imagens?: string[];
+          videos?: string[];
+          respostaStatus?: "enviada";
+          respostaLoja?: string;
+        } = {};
+        if (JSON.stringify(existente.imagens ?? []) !== JSON.stringify(imagensNovas)) patchExistente.imagens = imagensNovas;
+        if (JSON.stringify(existente.videos ?? []) !== JSON.stringify(videosNovos)) patchExistente.videos = videosNovos;
+        if (c.comment_reply?.reply && existente.respostaStatus !== "enviada" && existente.respostaStatus !== "dispensada") {
+          patchExistente.respostaStatus = "enviada";
+          patchExistente.respostaLoja = c.comment_reply.reply;
+        }
+        if (Object.keys(patchExistente).length > 0) {
+          await updateAvaliacaoShopee(existente.id, patchExistente);
+          atualizados++;
+          atualizadosNaPagina++;
+        }
+        continue;
+      }
+      
 
       const nota = c.rating_star ?? 5;
       let nomeProduto = c.item_id ? `Item ${c.item_id}` : "Produto";
@@ -598,16 +628,21 @@ export async function syncAvaliacoesShopee(shopId: string) {
         compradorUsername: c.buyer_username,
         nota,
         comentario: c.comment,
+        imagens: c.media?.image_url_list ?? [],
+        videos: c.media?.video_url_list ?? [],
         respostaSugerida,
         respostaStatus: jaTemResposta ? "enviada" : respostaStatus,
         respostaLoja: c.comment_reply?.reply,
         dataAvaliacao: c.create_time ? new Date(c.create_time * 1000) : undefined,
       });
       novos++; novosNaPagina++; } cursor = resp.response?.next_cursor ?? "";
-    paginas++; if (novosNaPagina === 0) break; novosNaPagina = 0; if (!resp.response?.more || !cursor) break;
+    paginas++; // Página sem nenhuma novidade (nem insert nem reconciliação) =>
+    // todo o restante do histórico já está conferido — pode parar.
+    if (novosNaPagina === 0 && atualizadosNaPagina === 0) break; novosNaPagina = 0;
+    atualizadosNaPagina = 0; if (!resp.response?.more || !cursor) break;
   } while (paginas < MAX_PAGINAS);
 
-  return { novos, paginas };
+  return { novos, atualizados, paginas };
 }
 
 /**
