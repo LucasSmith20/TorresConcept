@@ -15,7 +15,7 @@ import Fornecedores from "./pages/Fornecedores";
 import Recibos from "./pages/Recibos";
 import Usuarios from "./pages/Usuarios";
 import Pagamentos from "./pages/Pagamentos";
-import Integracoes from "./pages/Integracoes";
+import Integracoes from "./pages/Integracoes"; import SimulacaoWriteback from "./pages/SimulacaoWriteback";
 import NotasFiscais from "./pages/NotasFiscais";
 import Reputacao from "./pages/Reputacao";
 import Chat from "./pages/Chat";
@@ -44,7 +44,7 @@ function Router() {
       <Route path="/recibos" component={Recibos} />
       <Route path="/usuarios" component={Usuarios} />
       <Route path="/pagamentos" component={Pagamentos} />
-      <Route path="/integracoes" component={Integracoes} />
+      <Route path="/integracoes" component={Integracoes} /> <Route path="/simulacao-writeback" component={SimulacaoWriteback} />
       <Route path="/notas-fiscais" component={NotasFiscais} />
       <Route path="/reputacao" component={Reputacao} />
       <Route path="/chat" component={Chat} />
