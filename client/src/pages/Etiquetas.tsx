@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
@@ -121,6 +122,9 @@ export default function Etiquetas() {
 
   const { data: lotes, refetch: refetchLotes } = trpc.etiquetas.lotes.useQuery();
   const [plataforma]=usePlataforma();const { data: pedidosPendentes, refetch: refetchPedidosPendentes } = trpc.pedidos.list.useQuery({ status: "em_separacao", plataforma });
+
+  const pag = usePaginacao(pedidosPendentes ?? []);
+  const pagLotes = usePaginacao(lotes ?? []);
 
   const gerarViaApiMutation = trpc.etiquetas.gerarViaShopeeApi.useMutation({
     onSuccess: (data) => {
@@ -400,7 +404,7 @@ export default function Etiquetas() {
                 </button>
               </div>
               <div className="max-h-64 overflow-y-auto border border-border rounded-xl divide-y divide-border">
-                {pedidosPendentes.map((p) => (
+                {pag.itensPagina.map((p) => (
                   <label key={p.id} className="flex items-center gap-3 px-3 py-2 text-xs hover:bg-muted/50 cursor-pointer">
                     <input
                       type="checkbox"
@@ -414,6 +418,7 @@ export default function Etiquetas() {
                   </label>
                 ))}
               </div>
+      <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
               <button
                 onClick={() => gerarViaApiMutation.mutate({ pedidoIds: selecionados })}
                 disabled={selecionados.length === 0 || gerarViaApiMutation.isPending}
@@ -738,7 +743,7 @@ export default function Etiquetas() {
                 Nenhum lote processado ainda
               </div>
             ) : (
-              lotes.map((lote) => (
+              pagLotes.itensPagina.map((lote) => (
                 <div key={lote.id}>
                   <div
                     className="flex items-center justify-between p-4 cursor-pointer hover:bg-muted/50 transition-colors"
@@ -793,6 +798,7 @@ export default function Etiquetas() {
               ))
             )}
           </div>
+      <Paginacao pagina={pagLotes.pagina} totalPaginas={pagLotes.totalPaginas} onPaginaChange={pagLotes.setPagina} porPagina={pagLotes.porPagina} onPorPaginaChange={pagLotes.setPorPagina} inicio={pagLotes.inicio} fim={pagLotes.fim} total={pagLotes.total} />
         </div>
       </div>
     </TorresLayout>
