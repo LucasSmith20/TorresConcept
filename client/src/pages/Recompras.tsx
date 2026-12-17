@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
@@ -51,6 +52,8 @@ export default function Recompras() {
   });
 
   const filtered = recompras?.filter((r) => (plataforma === "todas" || idsProdutosLojaRecompras.has(r.produtoId)) && (!statusFilter || r.status === statusFilter)) ?? [];
+
+  const pag = usePaginacao(filtered, { resetKey: `${statusFilter}|${plataforma}` });
 
   const getNextStatus = (current: StatusRecompra): StatusRecompra | null => {
     const idx = STATUS_FLOW.indexOf(current);
@@ -230,7 +233,7 @@ export default function Recompras() {
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((r) => {
+                  pag.itensPagina.map((r) => {
                     const currentStatus = r.status as StatusRecompra;
                     const nextStatus = getNextStatus(currentStatus);
                     return (
@@ -277,6 +280,7 @@ export default function Recompras() {
             </table>
           </div>
         </div>
+    <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
       </div>
     </TorresLayout>
   );
