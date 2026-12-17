@@ -1,5 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma, infoPlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ export default function Atendimento() {
   const { data: conversas } = trpc.atendimento.listarConversas.useQuery(
     filtro === "aguardando_humano" ? { statusAtendimento: "aguardando_humano" } : undefined
   );
+  const pag = usePaginacao(conversas ?? []);
+
   const { data: mensagens } = trpc.atendimento.mensagens.useQuery(
     { conversationId: conversaSelecionada ?? "" },
     { enabled: !!conversaSelecionada }
@@ -108,7 +111,7 @@ export default function Atendimento() {
                 Nenhuma conversa {filtro === "aguardando_humano" ? "aguardando resposta" : "encontrada"}.
               </div>
             ) : (
-              conversas.map((c) => {
+              pag.itensPagina.map((c) => {
                 const status = STATUS_CONFIG[c.statusAtendimento] ?? STATUS_CONFIG.aguardando_humano;
                 return (
                   <button
@@ -137,6 +140,7 @@ export default function Atendimento() {
               })
             )}
           </div>
+      <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
 
           {/* Thread */}
           <div className="card-premium flex flex-col min-h-0">
