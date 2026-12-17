@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";import { BadgePlataforma } from "@/components/BadgePlataforma";
 import {
   Box,
@@ -114,6 +115,8 @@ export default function Produtos() {
     );
   });
 
+  const pagSkus = usePaginacao(filtered, { resetKey: `${search}|${plataforma}|skus` });
+
   const anunciosFiltrados = (anuncios ?? []).filter((a: any) => {if (plataforma !== "todas" && a.plataforma !== plataforma) return false;
     if (!search) return true;
     const t = search.toLowerCase();
@@ -127,6 +130,8 @@ export default function Produtos() {
       )
     );
   });
+
+  const pagAnuncios = usePaginacao(anunciosFiltrados, { resetKey: `${search}|${plataforma}|anuncios` });
 
   // Abre o formulário de edição do produto físico ligado a uma variação
   const editarProdutoDaVariacao = (produtoId: number | null | undefined) => {
@@ -408,7 +413,7 @@ export default function Produtos() {
                 {anunciosFiltrados.reduce((s: number, a: any) => s + a.variacoes.length, 0)} variação(ões)
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {anunciosFiltrados.map((a: any) => {
+                {pagAnuncios.itensPagina.map((a: any) => {
                   const nVar = a.temVariacoes ? a.variacoes.length : 0;
                   const faixa =
                     a.precoVendaMin && a.precoVendaMax && a.precoVendaMin !== a.precoVendaMax
@@ -463,6 +468,7 @@ export default function Produtos() {
                   );
                 })}
               </div>
+    <Paginacao pagina={pagAnuncios.pagina} totalPaginas={pagAnuncios.totalPaginas} onPaginaChange={pagAnuncios.setPagina} porPagina={pagAnuncios.porPagina} onPorPaginaChange={pagAnuncios.setPorPagina} inicio={pagAnuncios.inicio} fim={pagAnuncios.fim} total={pagAnuncios.total} />
             </>
           )
         )}
@@ -479,7 +485,7 @@ export default function Produtos() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filtered.map((produto) => {
+            {pagSkus.itensPagina.map((produto) => {
               const custoTotal =
                 parseFloat(produto.custoProduto ?? "0") +
                 parseFloat(produto.custoInsumos ?? "0") +
@@ -581,6 +587,7 @@ export default function Produtos() {
               );
             })}
           </div>
+    <Paginacao pagina={pagSkus.pagina} totalPaginas={pagSkus.totalPaginas} onPaginaChange={pagSkus.setPagina} porPagina={pagSkus.porPagina} onPorPaginaChange={pagSkus.setPorPagina} inicio={pagSkus.inicio} fim={pagSkus.fim} total={pagSkus.total} />
         ))}
       </div>
 
