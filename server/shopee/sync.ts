@@ -1,4 +1,4 @@
-import { callShopApi, getComments, getConversationList, getMessages, sendChatMessage } from "./client"; import { syncFinanceiroShopee } from "./financeiro";
+import { callShopApi, getComments, getConversationList, getMessages, sendChatMessage } from "./client"; import type { ShopeeConversation } from "./client"; import { syncFinanceiroShopee } from "./financeiro";
 import {
   createItemPedido,
   createPedido,
@@ -457,7 +457,7 @@ export async function syncPedidosShopee(shopId: string) {
   const desdeMs = (loja.ultimaSincPedidos ? loja.ultimaSincPedidos.getTime() : Date.now() - 15 * 24 * 60 * 60 * 1000) - 2 * 60 * 60 * 1000;
   const timeFrom = Math.max(quinzeDiasAtras, Math.floor(desdeMs / 1000));
   {
-    let cursor = "";
+    let cursor = ""; let novosNaPagina = 0;
     for (let guarda = 0; guarda < 20; guarda++) {
       const listResp = await callShopApi<{
         response?: { order_list?: { order_sn: string }[]; more?: boolean; next_cursor?: string };
@@ -550,7 +550,7 @@ export async function syncAvaliacoesShopee(shopId: string) {
 
   const config = await getConfiguracaoRespostasAvaliacao();
 
-  let cursor = "";
+  let cursor = ""; let novosNaPagina = 0;
   let novos = 0;
   let paginas = 0;
   const MAX_PAGINAS = 10; // limite de segurança para lojas com muito histórico
@@ -603,12 +603,8 @@ export async function syncAvaliacoesShopee(shopId: string) {
         respostaLoja: c.comment_reply?.reply,
         dataAvaliacao: c.create_time ? new Date(c.create_time * 1000) : undefined,
       });
-      novos++;
-    }
-
-    cursor = resp.response?.next_cursor ?? "";
-    paginas++;
-    if (!resp.response?.more || !cursor) break;
+      novos++; novosNaPagina++; } cursor = resp.response?.next_cursor ?? "";
+    paginas++; if (novosNaPagina === 0) break; novosNaPagina = 0; if (!resp.response?.more || !cursor) break;
   } while (paginas < MAX_PAGINAS);
 
   return { novos, paginas };
@@ -627,18 +623,18 @@ export async function syncConversasShopeeChat(shopId: string) {
   const loja = await getShopeeLojaByShopId(shopId);
   if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
 
-  const listResp = await getConversationList(shopId, loja.accessToken, { pageSize: 25 });
+  const conversas: ShopeeConversation[] = []; let nextTimestampNano: number | undefined; const MAX_PAGINAS_CONVERSAS = 10; for (let pagina = 0; pagina < MAX_PAGINAS_CONVERSAS; pagina++) { const listResp = await getConversationList(shopId, loja.accessToken, { pageSize: 25, nextTimestampNano });
   if (listResp.error) {
     throw new Error(`Shopee sellerchat.get_conversation_list: ${listResp.message ?? listResp.error}`);
   }
 
-  const conversas = listResp.response?.conversations ?? [];
+  conversas.push(...(listResp.response?.conversations ?? [])); const pageResult = listResp.response?.page_result; const proximo = pageResult?.next_cursor?.next_message_time_nano; if (!pageResult?.more || !proximo) break; const parsed = Number(proximo); if (!Number.isFinite(parsed)) break; nextTimestampNano = parsed; }
   let novasMensagens = 0;
   let respondidasPeloBot = 0;
 
   for (const conv of conversas) {
     const conversationId = String(conv.conversation_id);
-    const msgsResp = await getMessages(shopId, loja.accessToken, conversationId, { pageSize: 10 });
+    const msgsResp = await getMessages(shopId, loja.accessToken, conversationId, { pageSize: 25 });
     if (msgsResp.error) continue; // não derruba o lote inteiro por uma conversa com erro
 
     const mensagens = (msgsResp.response?.messages ?? []).slice().reverse(); // mais antigas primeiro
