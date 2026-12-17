@@ -720,8 +720,9 @@ async function processarConversaShopeeChat(
     compradorUserId: conv.to_id ? String(conv.to_id) : undefined,
     compradorUsername: conv.to_name,
     pedidoId: pedido?.id,
-    ultimaMensagem: ultimaMensagemTexto ?? conv.last_message_content?.text,
+    ultimaMensagem: ultimaMensagemTexto ?? conv.latest_message_content?.text,
     ultimaMensagemEm,
+    ultimaMensagemIdSincronizada: conv.latest_message_id ? String(conv.latest_message_id) : undefined,
     naoLidas: conv.unread_count ?? 0,
     statusAtendimento,
   });
@@ -737,10 +738,17 @@ export async function syncConversasShopeeChat(shopId: string) {
   const estourouPrazo = () => Date.now() - inicio > PRAZO_SYNC_CHAT_MS;
 
   // ── Fase 1: listar as conversas (mais recentes primeiro) e classificar ──
-  // Sonda incremental (só banco local, em paralelo por página): se a ÚLTIMA
-  // mensagem da conversa já está gravada E a conversa já existe, nada mudou
-  // desde a última sync — não vale gastar uma chamada lenta da Shopee nela.
+// Sonda incremental v3 (só banco local, em paralelo por página): se a
+  // conversa já existe E nada mudou desde a última sync, ela é pulada — não
+  // vale gastar uma chamada lenta da Shopee nela. "Nada mudou" é provado por
+  // QUALQUER uma das duas pernas:
+  //   (a) marcador: o ultimaMensagemIdSincronizada gravado na conversa no
+  //       último processamento é igual ao latest_message_id atual da lista;
+  //   (b) mensagem: o latest_message_id já está em mensagens_shopee_chat
+  //       (cobre as conversas processadas antes de o marcador existir).
   // A conversa pulada recebe só um refresh leve no banco (naoLidas/nome).
+  // (v2 lia conv.last_message_id, campo que NÃO existe na resposta — a
+  // Shopee devolve latest_message_id; a sonda nunca pulava ninguém.)
   const paraProcessar: ShopeeConversation[] = [];
   let totalListadas = 0;
   let ignoradasSemMudanca = 0;
@@ -761,12 +769,16 @@ export async function syncConversasShopeeChat(shopId: string) {
     const classificadas = await Promise.all(
       lote.map(async (conv): Promise<{ conv: ShopeeConversation; processar: boolean }> => {
         const conversationId = String(conv.conversation_id);
-        if (!conv.last_message_id) return { conv, processar: true };
+        if (!conv.latest_message_id) return { conv, processar: true };
         const [ultimaConhecida, conversaExistente] = await Promise.all([
-          getMensagemShopeeByMessageId(String(conv.last_message_id)),
+          getMensagemShopeeByMessageId(String(conv.latest_message_id)),
           getConversaByConversationId(conversationId),
         ]);
-        if (!ultimaConhecida || !conversaExistente) return { conv, processar: true };
+      const marcadorIgual =
+                conversaExistente.ultimaMensagemIdSincronizada != null &&
+                conversaExistente.ultimaMensagemIdSincronizada === String(conv.latest_message_id);
+              if (!marcadorIgual && !ultimaConhecida) return { conv, processar: true };
+        if (!conversaExistente) return { conv, processar: true };
 
         // Refresh leve (só banco): mantém naoLidas e o nome do comprador
         // frescos sem chamar a Shopee. ultimaMensagem/status/pedido ficam
