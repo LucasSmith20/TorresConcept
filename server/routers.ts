@@ -1671,9 +1671,7 @@ const avaliacoesRouter = router({
     .input(z.object({ shopId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      const integracao = await getOrCreateIntegracaoShopee();
-      try {
-        const result = await syncAvaliacoesShopee(input.shopId);
+      const integracao = await getOrCreateIntegracaoShopee(); await registrarLogIntegracao({ integracaoId: integracao.id, evento: `Sincronização de avaliações (loja ${input.shopId})`, status: "sucesso", mensagem: "Sincronização de avaliações iniciada.", registrosProcessados: 0, }); try { const result = await syncAvaliacoesShopee(input.shopId);
         await registrarLogIntegracao({
           integracaoId: integracao.id,
           evento: `Sincronização de avaliações (loja ${input.shopId})`,
