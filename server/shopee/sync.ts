@@ -25,7 +25,7 @@ import {
   listMensagensShopeeChat,
   getPedidoMaisRecentePorComprador,
 } from "../db";
-import type { NfeDadosExtras } from "../nfe/payload";
+import type { NfeDadosExtras } from "../nfe/payload"; import { simularWritebackShopee } from "./writeback";
 
 // Palavras-chave (sem acento, minúsculas) que indicam uma pergunta objetiva
 // sobre status/rastreio do pedido — o bot só responde automaticamente
@@ -268,7 +268,7 @@ export async function syncProdutosShopee(shopId: string) {
   novos = vinculo.produtosCriados;
   atualizados = itemIds.length;
 
-  await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos");
+  await updateShopeeLojaSincronizacao(shopId, "ultimaSincProdutos"); /* FASE 0 do write-back: simulação do estoque/preço sobre o espelho recém-atualizado (reconciliação). Só calcula e loga — NUNCA escreve na Shopee. Falha aqui não pode derrubar a sync. */ try { await simularWritebackShopee({ registrarLogs: true, origem: "sync_produtos" }); } catch (erro) { console.warn("[syncProdutosShopee] Simulação de write-back falhou (sync segue normal):", erro); }
   // processados = anúncios lidos; novos = produtos físicos criados; atualizados = anúncios gravados
   return { processados: itemIds.length, novos, atualizados, variacoes };
 }
