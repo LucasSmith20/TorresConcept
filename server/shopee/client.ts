@@ -321,14 +321,14 @@ export interface ShopeeConversation {
 export async function getConversationList(
   shopId: string,
   accessToken: string,
-  opts: { nextId?: string; pageSize?: number } = {}
+  opts: { type?: string; nextTimestampNano?: number; pageSize?: number } = {}
 ): Promise<{
-  response?: { conversations?: ShopeeConversation[]; next_id?: string; more?: boolean };
+  response?: {    conversations?: ShopeeConversation[];    page_result?: {      page_size?: number;      more?: boolean;      next_cursor?: { next_message_time_nano?: string; conversation_id?: string };    };  };
   error?: string;
   message?: string;
 }> {
   return callShopApi("/api/v2/sellerchat/get_conversation_list", shopId, accessToken, {
-    query: { direction: "latest", page_size: opts.pageSize ?? 25, ...(opts.nextId ? { next_id: opts.nextId } : {}) },
+    query: { direction: "latest", type: opts.type ?? "all", page_size: opts.pageSize ?? 25, ...(opts.nextTimestampNano ? { next_timestamp_nano: opts.nextTimestampNano } : {}) },
   });
 }
 
