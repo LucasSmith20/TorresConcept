@@ -1531,7 +1531,15 @@ export async function listAvaliacoes(filtro?: { respostaStatus?: string; notaMax
   const db = await getDb();
   if (!db) return [];
   const conditions = [];
-  if (filtro?.respostaStatus) conditions.push(eq(avaliacoesShopee.respostaStatus, filtro.respostaStatus as typeof avaliacoesShopee.respostaStatus._.data));
+  // Na tela de Reputação, "pendente" significa PENDENTE DE RESPOSTA DA LOJA:
+  // tanto faz já ter sugestão gerada ("pendente") ou não ("sem_resposta") —
+  // o que define é não existir resposta publicada. Sem esta tradução, a
+  // avaliação sem template/config cai em "sem_resposta" e some da aba.
+  if (filtro?.respostaStatus === "pendente") {
+    conditions.push(inArray(avaliacoesShopee.respostaStatus, ["sem_resposta", "pendente"]));
+  } else if (filtro?.respostaStatus) {
+    conditions.push(eq(avaliacoesShopee.respostaStatus, filtro.respostaStatus as typeof avaliacoesShopee.respostaStatus._.data));
+  }
   if (filtro?.notaMax) conditions.push(lte(avaliacoesShopee.nota, filtro.notaMax));
   const query = db.select().from(avaliacoesShopee).orderBy(desc(avaliacoesShopee.dataAvaliacao));
   if (conditions.length > 0) return query.where(and(...conditions));
@@ -1548,7 +1556,8 @@ export async function getAvaliacoesStats() {
   for (const a of todas) {
     if (distribuicao[a.nota] !== undefined) distribuicao[a.nota]++;
   }
-  const pendentesResposta = todas.filter((a) => a.respostaStatus === "pendente").length;
+  // Mesma definição da aba Pendentes: sem resposta publicada da loja.
+  const pendentesResposta = todas.filter((a) => a.respostaStatus === "pendente" || a.respostaStatus === "sem_resposta").length;
   return { total, media, distribuicao, pendentesResposta };
 }
 
