@@ -273,6 +273,9 @@ export interface ShopeeComment {
   create_time?: number;
   buyer_username?: string;
   comment_reply?: { reply?: string; hidden?: boolean; create_time?: number };
+  // Mídia anexada pelo comprador à avaliação (doc oficial de get_comment):
+  // URLs públicas do CDN da Shopee — exibidas direto, sem baixar/re-hospedar.
+  media?: { image_url_list?: string[]; video_url_list?: string[] };
 }
 
 /** Busca uma página de avaliações/comentários dos compradores da loja (paginado por cursor). */
