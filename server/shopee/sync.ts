@@ -848,7 +848,7 @@ export async function atualizarPedidoShopeePorEvento(
   const loja = await getShopeeLojaByShopId(shopId);
   if (!loja) return;
 
-  const pedido = await getPedidoPorOrderSn(evento.orderSn);
+  const pedido = await getPedidoByNumeroPedido(evento.orderSn);
   if (!pedido) return;
 
   const atualizacoes: { status?: PedidoStatus; numeroRastreio?: string; dataPrevistaEntrega?: Date } = {};
