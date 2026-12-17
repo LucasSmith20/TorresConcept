@@ -1,5 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma, infoPlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,8 @@ export default function Reputacao() {
   const { data: avaliacoes, isLoading } = trpc.avaliacoes.listar.useQuery(
     filtro === "pendentes" ? { respostaStatus: "pendente" } : undefined
   );
+  const pag = usePaginacao(avaliacoes ?? [], { resetKey: `${tab}|${filtro}` });
+
   const { data: config } = trpc.avaliacoes.configuracaoRespostas.get.useQuery();
   const [formConfig, setFormConfig] = useState<Record<string, string | boolean>>({});
   const activeConfig = { ...config, ...formConfig } as Record<string, string | boolean | undefined>;
@@ -202,7 +205,7 @@ export default function Reputacao() {
                   Nenhuma avaliação {filtro === "pendentes" ? "pendente de resposta" : "encontrada"}.
                 </div>
               ) : (
-                avaliacoes.map((av) => (
+                pag.itensPagina.map((av) => (
                   <div key={av.id} className="card-premium p-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -267,6 +270,7 @@ export default function Reputacao() {
                 ))
               )}
             </div>
+    <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
           </>
         )}
 
