@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import {
@@ -43,6 +44,7 @@ export default function Fornecedores() {
     const s = search.toLowerCase();
     return f.nome.toLowerCase().includes(s) || (f.cnpjCpf ?? "").includes(s) || (f.contato ?? "").toLowerCase().includes(s);
   }) ?? [];
+  const pag = usePaginacao(filtered, { resetKey: search });
 
   return (
     <TorresLayout filtroLoja="compartilhado" title="Fornecedores" subtitle="Gestão de fornecedores e contactos">
@@ -117,7 +119,7 @@ export default function Fornecedores() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filtered.map((f) => (
+            {pag.itensPagina.map((f) => (
               <div key={f.id} className="card-premium p-5 flex flex-col gap-3 hover:border-primary/30 transition-all">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
@@ -167,6 +169,7 @@ export default function Fornecedores() {
               </div>
             ))}
           </div>
+    <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
         )}
       </div>
     </TorresLayout>
