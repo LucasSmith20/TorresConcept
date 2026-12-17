@@ -635,6 +635,10 @@ export const avaliacoesShopee = pgTable("avaliacoes_shopee", {
   compradorUsername: varchar("compradorUsername", { length: 100 }),
   nota: integer("nota").notNull(),
   comentario: text("comentario"),
+  // Mídia que o comprador anexou à avaliação (get_comment → media):
+  // URLs públicas do CDN da Shopee, exibidas direto na tela de Reputação.
+  imagens: jsonb("imagens").$type<string[]>(),
+  videos: jsonb("videos").$type<string[]>(),
   respostaSugerida: text("respostaSugerida"),
   respostaStatus: statusRespostaAvaliacaoEnum("respostaStatus").default("sem_resposta").notNull(),
   respostaLoja: text("respostaLoja"),
