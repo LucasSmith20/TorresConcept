@@ -773,11 +773,12 @@ export const anuncioVariacoes = pgTable(
     imagemId: varchar("imagemId", { length: 120 }),
     imagemUrl: text("imagemUrl"),
     precoOriginal: decimal("precoOriginal", { precision: 10, scale: 2 }),
-    precoPromocional: decimal("precoPromocional", { precision: 10, scale: 2 }),
+    precoPromocional: decimal("precoPromocional", { precision: 10, scale: 2 }), /* Preço de lista Shopee por variação (de-para de preço do write-back): semeado do precoOriginal na criação e NUNCA sobrescrito pela sync — é o campo-fonte editável no ERP. Ver add-preco-lista-shopee.sql. */ precoListaShopee: decimal("precoListaShopee", { precision: 10, scale: 2 }),
     estoqueDisponivel: integer("estoqueDisponivel").default(0).notNull(),
     estoqueVendedor: integer("estoqueVendedor").default(0).notNull(),
     vendidos: integer("vendidos").default(0).notNull(),
     isDefault: boolean("isDefault").default(false).notNull(),
+    
     produtoId: integer("produtoId"),
     ativo: boolean("ativo").default(true).notNull(),
     sincronizadoEm: timestamp("sincronizadoEm").defaultNow().notNull(),

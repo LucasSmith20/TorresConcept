@@ -360,7 +360,7 @@ export async function upsertAnuncioShopee(data: InsertAnuncioShopee): Promise<nu
 export async function upsertAnuncioVariacao(data: InsertAnuncioVariacao) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  const { itemId, modelId, produtoId, ...resto } = data;
+  const { itemId, modelId, produtoId, precoListaShopee, ...resto } = data; data = { ...data, /* Semeadura do precoListaShopee (de-para de preço do write-back): no INSERT nasce do original_price atual do espelho. No UPDATE ele NÃO entra no set — depois de criado, é campo do ERP, nunca da sync. */ precoListaShopee: precoListaShopee ?? data.precoOriginal ?? null };
   await db
     .insert(anuncioVariacoes)
     .values(data)
@@ -377,7 +377,7 @@ export async function upsertAnuncioVariacao(data: InsertAnuncioVariacao) {
  * Não mexe em custo/estoque de produtos que já existem.
  * Mesma lógica de add-catalogo-vinculo-produtos.sql.
  */
-export async function vincularVariacoesAProdutos() {
+/* Dados crus da simulação do write-back (fase 0): variações ATIVAS do espelho Shopee com o anúncio, o produto físico vinculado e seus custos, mais a tabela de componentes de kit e o mapa geral de estoque (o físico dos kits é calculado no motor, server/shopee/writeback.ts). */ export async function getDadosSimulacaoWriteback() { const db = await getDb(); if (!db) return { variacoes: [], componentes: [], estoques: [] }; const variacoes = await db.select({ variacaoId: anuncioVariacoes.id, itemId: anuncioVariacoes.itemId, modelId: anuncioVariacoes.modelId, variacaoNome: anuncioVariacoes.nome, sku: anuncioVariacoes.sku, precoOriginal: anuncioVariacoes.precoOriginal, precoPromocional: anuncioVariacoes.precoPromocional, precoListaShopee: anuncioVariacoes.precoListaShopee, estoqueVendedor: anuncioVariacoes.estoqueVendedor, produtoId: anuncioVariacoes.produtoId, anuncioNome: anunciosShopee.nome, temDesconto: anunciosShopee.temDesconto, descontoMaxPct: anunciosShopee.descontoMaxPct, produtoNome: produtos.nome, produtoAtivo: produtos.ativo, isKit: produtos.isKit, isInsumo: produtos.isInsumo, isEmbalagem: produtos.isEmbalagem, custoProduto: produtos.custoProduto, custoInsumos: produtos.custoInsumos, custoOutros: produtos.custoOutros }).from(anuncioVariacoes).innerJoin(anunciosShopee, eq(anuncioVariacoes.anuncioId, anunciosShopee.id)).leftJoin(produtos, eq(anuncioVariacoes.produtoId, produtos.id)).where(eq(anuncioVariacoes.ativo, true)).orderBy(asc(anunciosShopee.nome), asc(anuncioVariacoes.sku)); const componentes = await db.select().from(kitComponentes); const estoques = await db.select({ produtoId: estoque.produtoId, quantidadeDisponivel: estoque.quantidadeDisponivel }).from(estoque); return { variacoes, componentes, estoques }; } export async function vincularVariacoesAProdutos() {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
   const criados = await db.execute(sql`
