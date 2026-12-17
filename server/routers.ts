@@ -1672,7 +1672,7 @@ async function executarSincronizacaoAvaliacoesEmSegundoPlano(integracaoId: numbe
       integracaoId,
       evento: `Sincronização de avaliações (loja ${shopId})`,
       status: "sucesso",
-      mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).`,
+      mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).` + (result.parcial ? " Sincronização parcial: o histórico ainda não foi todo varrido — sincronize de novo para continuar de onde parou." : ""),
       registrosProcessados: result.novos,
     });
   } catch (err: unknown) {
