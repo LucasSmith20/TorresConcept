@@ -35,10 +35,13 @@ export default function Atendimento() {
     { conversationId: conversaSelecionada ?? "" },
     { enabled: !!conversaSelecionada }
   );
-
-  const sincronizarMutation = trpc.atendimento.sincronizar.useMutation({
+      const sincronizarMutation = trpc.atendimento.sincronizar.useMutation({
     onSuccess: (data) => {
-      toast.success(`${data.novasMensagens} mensagem(ns) nova(s), ${data.respondidasPeloBot} respondida(s) pelo bot.`);
+      if (data.jaEmAndamento) {
+        toast.info("Já há uma sincronização de atendimento em andamento.");
+      } else {
+        toast.success("Sincronização iniciada em segundo plano. As conversas aparecem aqui conforme chegam; o resultado fica no Registo de Sincronizações.");
+      }
       utils.atendimento.listarConversas.invalidate();
       if (conversaSelecionada) utils.atendimento.mensagens.invalidate({ conversationId: conversaSelecionada });
     },
