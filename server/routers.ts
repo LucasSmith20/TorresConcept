@@ -1669,24 +1669,32 @@ const avaliacoesRouter = router({
     return getAvaliacoesStats();
   }),
   sincronizar: protectedProcedure
-    .mutation(async ({ ctx }) => {
+    .input(z.object({ shopId: z.string() }))
+    .mutation(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
       const integracao = await getOrCreateIntegracaoShopee();
+      await registrarLogIntegracao({
+        integracaoId: integracao.id,
+        evento: `Sincronização de avaliações (loja ${input.shopId})`,
+        status: "sucesso",
+        mensagem: "Sincronização de avaliações iniciada.",
+        registrosProcessados: 0,
+      });
       try {
-        const result = await syncAvaliacoesShopee();
+        const result = await syncAvaliacoesShopee(input.shopId);
         await registrarLogIntegracao({
           integracaoId: integracao.id,
-          evento: "Sincronização de avaliações",
+          evento: `Sincronização de avaliações (loja ${input.shopId})`,
           status: "sucesso",
           mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).`,
-          registrosProcessados: 0,
+          registrosProcessados: result.novos,
         });
         return result;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         await registrarLogIntegracao({
           integracaoId: integracao.id,
-          evento: "Sincronização de avaliações",
+          evento: `Sincronização de avaliações (loja ${input.shopId})`,
           status: "erro",
           mensagem: msg,
           registrosProcessados: 0,
