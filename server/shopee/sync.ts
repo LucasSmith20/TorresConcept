@@ -750,6 +750,9 @@ export async function syncConversasShopeeChat(shopId: string) {
   // (v2 lia conv.last_message_id, campo que NÃO existe na resposta — a
   // Shopee devolve latest_message_id; a sonda nunca pulava ninguém.)
   const paraProcessar: ShopeeConversation[] = [];
+    // A lista pagina por cursor e pode deslocar entre as paginas: a mesma
+    // conversa pode aparecer duas vezes - processar uma so vez.
+    const conversasJaEnfileiradas = new Set<string>();
   let totalListadas = 0;
   let ignoradasSemMudanca = 0;
   let listaIncompleta = false;
@@ -798,8 +801,12 @@ export async function syncConversasShopeeChat(shopId: string) {
       }),
     );
     for (const c of classificadas) {
-      if (c.processar) paraProcessar.push(c.conv);
-      else ignoradasSemMudanca++;
+      if (c.processar) {
+            const idConversa = String(c.conv.conversation_id);
+            if (conversasJaEnfileiradas.has(idConversa)) continue;
+    conversasJaEnfileiradas.add(idConversa);
+            paraProcessar.push(c.conv);
+      } else ignoradasSemMudanca++;
     }
 
     const pageResult = listResp.response?.page_result;

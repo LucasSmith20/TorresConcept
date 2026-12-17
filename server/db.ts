@@ -1637,7 +1637,8 @@ export async function getMensagemShopeeByMessageId(messageId: string) {
 export async function createMensagemShopeeChat(data: InsertMensagemShopeeChat) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  await db.insert(mensagensShopeeChat).values(data);
+  // Insert idempotente (UNIQUE messageId): duplicata ignorada, sem abortar a sync.
+    await db.insert(mensagensShopeeChat).values(data).onConflictDoNothing({ target: mensagensShopeeChat.messageId });
 }
 
 export async function listMensagensShopeeChat(conversationId: string) {
