@@ -483,7 +483,7 @@ export default function Produtos() {
                 : "Nenhum produto encontrado."}
             </p>
           </div>
-        ) : (
+        ) : (<>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {pagSkus.itensPagina.map((produto) => {
               const custoTotal =
@@ -588,6 +588,7 @@ export default function Produtos() {
             })}
           </div>
     <Paginacao pagina={pagSkus.pagina} totalPaginas={pagSkus.totalPaginas} onPaginaChange={pagSkus.setPagina} porPagina={pagSkus.porPagina} onPorPaginaChange={pagSkus.setPorPagina} inicio={pagSkus.inicio} fim={pagSkus.fim} total={pagSkus.total} />
+      </>
         ))}
       </div>
 
