@@ -1,5 +1,6 @@
 import { useState } from "react";
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +76,8 @@ export default function Pagamentos() {
 
   const utils = trpc.useUtils();
   const { data: pagamentos, isLoading } = trpc.pagamentos.list.useQuery();
+  const pagLista = usePaginacao(pagamentos ?? []);
+
   const { data: users } = trpc.users.list.useQuery();
 
   const createMutation = trpc.pagamentos.create.useMutation({
@@ -205,7 +208,7 @@ export default function Pagamentos() {
                   <p className="text-sm">Nenhum pagamento registado</p>
                 </td></tr>
               ) : (
-                pagamentos.map((p) => (
+                pagLista.itensPagina.map((p) => (
                   <tr key={p.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
                     <td className="px-4 py-3 font-medium">{p.userName ?? `#${p.usuarioId}`}</td>
                     <td className="px-4 py-3">
@@ -255,6 +258,7 @@ export default function Pagamentos() {
           </table>
         </div>
       </div>
+    <Paginacao pagina={pagLista.pagina} totalPaginas={pagLista.totalPaginas} onPaginaChange={pagLista.setPagina} porPagina={pagLista.porPagina} onPorPaginaChange={pagLista.setPorPagina} inicio={pagLista.inicio} fim={pagLista.fim} total={pagLista.total} />
 
       {/* Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
