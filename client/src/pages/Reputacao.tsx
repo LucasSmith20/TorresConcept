@@ -43,7 +43,11 @@ export default function Reputacao() {
 
   const sincronizarMutation = trpc.avaliacoes.sincronizar.useMutation({
     onSuccess: (data) => {
-      toast.success(`${data.novos} avaliação(ões) nova(s) sincronizada(s).`);
+      if (data.jaEmAndamento) {
+      toast.info("Já há uma sincronização de avaliações em andamento.");
+    } else {
+      toast.success("Sincronização iniciada em segundo plano. As avaliações aparecem aqui conforme chegam; o resultado fica no Registo de Sincronizações.");
+    }
       utils.avaliacoes.listar.invalidate();
       utils.avaliacoes.stats.invalidate();
     },

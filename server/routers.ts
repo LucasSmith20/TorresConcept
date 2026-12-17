@@ -1657,6 +1657,38 @@ const nfeRouter = router({
 });
 
 // ─── AVALIAÇÕES SHOPEE (reputação) ─────────────────────────────────────────────
+// Sincronização de avaliações em segundo plano (waitUntil, mesmo padrão da
+// sincronização de atendimento): o clique responde na hora e o trabalho
+// continua na função — a varredura completa (reconciliação do histórico)
+// passava dos ~60s da função e morria sem gravar o resultado, embora o
+// progresso ficasse salvo no banco. O desfecho (sucesso/erro, com
+// contadores) é SEMPRE gravado aqui no Registo de Sincronizações.
+const sincronizacoesAvaliacoesEmAndamento = new Set<string>();
+
+async function executarSincronizacaoAvaliacoesEmSegundoPlano(integracaoId: number, shopId: string) {
+  try {
+    const result = await syncAvaliacoesShopee(shopId);
+    await registrarLogIntegracao({
+      integracaoId,
+      evento: `Sincronização de avaliações (loja ${shopId})`,
+      status: "sucesso",
+      mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).`,
+      registrosProcessados: result.novos,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[avaliacoes] Falha na sincronização em segundo plano:", err);
+    await registrarLogIntegracao({
+      integracaoId,
+      evento: `Sincronização de avaliações (loja ${shopId})`,
+      status: "erro",
+      mensagem: msg,
+      registrosProcessados: 0,
+    }).catch(() => { /* nem o log de erro pode derrubar o segundo plano */ });
+  } finally {
+    sincronizacoesAvaliacoesEmAndamento.delete(shopId);
+  }
+}
 const avaliacoesRouter = router({
   listar: protectedProcedure
     .input(z.object({ respostaStatus: z.string().optional(), notaMax: z.number().optional() }).optional())
@@ -1672,34 +1704,34 @@ const avaliacoesRouter = router({
     .input(z.object({ shopId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      const integracao = await getOrCreateIntegracaoShopee();
-      await registrarLogIntegracao({
-        integracaoId: integracao.id,
-        evento: `Sincronização de avaliações (loja ${input.shopId})`,
-        status: "sucesso",
-        mensagem: "Sincronização de avaliações iniciada.",
-        registrosProcessados: 0,
-      });
+      // Responde na hora e roda em segundo plano (waitUntil): a varredura
+      // de avaliações é lenta (latência da Shopee + reconciliação) e
+      // estourava os 60s da função dentro da requisição. O início fica
+      // registrado já e o resultado é gravado por
+      // executarSincronizacaoAvaliacoesEmSegundoPlano.
+      if (sincronizacoesAvaliacoesEmAndamento.has(input.shopId)) {
+        return { iniciado: false, jaEmAndamento: true };
+      }
+      sincronizacoesAvaliacoesEmAndamento.add(input.shopId);
       try {
-        const result = await syncAvaliacoesShopee(input.shopId);
+        const integracao = await getOrCreateIntegracaoShopee();
         await registrarLogIntegracao({
           integracaoId: integracao.id,
           evento: `Sincronização de avaliações (loja ${input.shopId})`,
           status: "sucesso",
-          mensagem: `${result.novos} avaliação(ões) nova(s), ${result.atualizados ?? 0} atualizada(s) em ${result.paginas} página(s).`,
-          registrosProcessados: result.novos,
-        });
-        return result;
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await registrarLogIntegracao({
-          integracaoId: integracao.id,
-          evento: `Sincronização de avaliações (loja ${input.shopId})`,
-          status: "erro",
-          mensagem: msg,
+          mensagem: "Sincronização de avaliações iniciada.",
           registrosProcessados: 0,
         });
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
+        const trabalho = executarSincronizacaoAvaliacoesEmSegundoPlano(integracao.id, input.shopId);
+        try {
+          waitUntil(trabalho);
+        } catch {
+          void trabalho;
+        }
+        return { iniciado: true, jaEmAndamento: false };
+      } catch (err) {
+        sincronizacoesAvaliacoesEmAndamento.delete(input.shopId);
+        throw err;
       }
     }),
   responder: protectedProcedure
