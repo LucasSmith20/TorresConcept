@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";import { BadgePlataforma } from "@/components/BadgePlataforma";
 import { cn } from "@/lib/utils";
 import {
@@ -244,6 +245,8 @@ export default function Expedicao() {
   const listaEtapa = (search ? filtered : filtered.filter((p) => etapaDoPedido(p as any, impressosSet) === etapa))
     .slice()
     .sort((a, b) => (etapa === "despachados" ? -1 : 1) * (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
+  const pag = usePaginacao(listaEtapa, { resetKey: `${statusFilter}|${entregaFilter}|${etapa}|${search}` });
+
   const hojeISO = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 
   const toggleSelecionarTodos = () => {
@@ -406,7 +409,7 @@ export default function Expedicao() {
                     </td>
                   </tr>
                 ) : (
-                  listaEtapa.map((pedido) => {
+                  pag.itensPagina.map((pedido) => {
                     const currentStatus = pedido.status as StatusType;
                     const nextStatus = getNextStatus(currentStatus);
                     const hasProduto = !!findProdutoBySku(pedido.skuPrincipal);
@@ -541,6 +544,7 @@ export default function Expedicao() {
             </div>
           )}
         </div>
+    <Paginacao pagina={pag.pagina} totalPaginas={pag.totalPaginas} onPaginaChange={pag.setPagina} porPagina={pag.porPagina} onPorPaginaChange={pag.setPorPagina} inicio={pag.inicio} fim={pag.fim} total={pag.total} />
       </div>
 
       {/* Product Preview Dialog */}
