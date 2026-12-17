@@ -1,4 +1,5 @@
 import TorresLayout from "@/components/TorresLayout";
+import { Paginacao, usePaginacao } from "../components/Paginacao";
 import { trpc } from "@/lib/trpc";import { usePlataforma } from "@/lib/plataforma";
 import { cn } from "@/lib/utils";
 import {
@@ -30,6 +31,8 @@ export default function Estoque() {
 
   const { data: estoque, refetch } = trpc.estoque.list.useQuery();const [plataforma] = usePlataforma();const { data: anunciosEstoque } = trpc.produtos.anuncios.useQuery();const idsProdutosLojaEstoque = new Set<number>((plataforma === "todas" ? (anunciosEstoque || []) : (anunciosEstoque || []).filter((a: any) => a.plataforma === plataforma)).flatMap((a: any) => (a.variacoes || []).map((v: any) => v.produtoId).filter(Boolean)));
   const { data: movimentacoes } = trpc.estoque.movimentacoes.useQuery({ limit: 50 });
+  const pagMov = usePaginacao(movimentacoes ?? [], { resetKey: activeTab });
+
   const { data: valorizado } = trpc.estoque.valorizado.useQuery();
   const ajustarMutation = trpc.estoque.ajustar.useMutation({
     onSuccess: () => {
@@ -49,6 +52,8 @@ export default function Estoque() {
       (e.produto?.codigoInterno ?? "").toLowerCase().includes(s)
     );
   }) ?? [];
+
+  const pagEst = usePaginacao(filtered, { resetKey: `${search}|${plataforma}` });
 
   const criticos = filtered.filter((e) => e.quantidadeDisponivel <= e.quantidadeMinima);
   const normais = filtered.filter((e) => e.quantidadeDisponivel > e.quantidadeMinima);
@@ -145,7 +150,7 @@ export default function Estoque() {
                         </td>
                       </tr>
                     ) : (
-                      filtered.map((item) => {
+                      pagEst.itensPagina.map((item) => {
                         const isCritico = item.quantidadeDisponivel <= item.quantidadeMinima;
                         return (
                           <>
@@ -247,6 +252,7 @@ export default function Estoque() {
                 </table>
               </div>
             </div>
+    <Paginacao pagina={pagEst.pagina} totalPaginas={pagEst.totalPaginas} onPaginaChange={pagEst.setPagina} porPagina={pagEst.porPagina} onPorPaginaChange={pagEst.setPorPagina} inicio={pagEst.inicio} fim={pagEst.fim} total={pagEst.total} />
           </>
         )}
 
@@ -275,7 +281,7 @@ export default function Estoque() {
                       </td>
                     </tr>
                   ) : (
-                    movimentacoes.map((mov) => (
+                    pagMov.itensPagina.map((mov) => (
                       <tr key={mov.id} className="hover:bg-muted/30 transition-colors">
                         <td className="px-4 py-3">
                           <p className="text-xs font-medium text-foreground">{(mov as any).produto?.nome ?? `Produto #${(mov as any).produtoId}`}</p>
@@ -309,6 +315,7 @@ export default function Estoque() {
               </table>
             </div>
           </div>
+    <Paginacao pagina={pagMov.pagina} totalPaginas={pagMov.totalPaginas} onPaginaChange={pagMov.setPagina} porPagina={pagMov.porPagina} onPorPaginaChange={pagMov.setPorPagina} inicio={pagMov.inicio} fim={pagMov.fim} total={pagMov.total} />
         )}
       </div>
     </TorresLayout>
