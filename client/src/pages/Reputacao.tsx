@@ -232,6 +232,29 @@ export default function Reputacao() {
                       <p className="text-sm text-foreground bg-muted/40 rounded-lg p-3">{av.comentario}</p>
                     )}
 
+                    {((av.imagens?.length ?? 0) > 0 || (av.videos?.length ?? 0) > 0) && (
+                      <div className="flex flex-wrap gap-2">
+                        {(av.imagens ?? []).map((url) => (
+                          <a key={url} href={url} target="_blank" rel="noreferrer" title="Foto do cliente — clique para ampliar">
+                            <img
+                              src={url}
+                              alt="Foto enviada pelo cliente"
+                              loading="lazy"
+                              className="h-16 w-16 rounded-lg object-cover border border-border hover:opacity-80 transition-opacity"
+                            />
+                          </a>
+                        ))}
+                        {(av.videos ?? []).map((url) => (
+                          <video
+                            key={url}
+                            src={url}
+                            controls
+                            preload="metadata"
+                            className="h-28 max-w-[220px] rounded-lg border border-border bg-black"
+                          />
+                        ))}
+                      </div>
+                    )}
                     {av.respostaStatus === "enviada" ? (
                       <p className="text-xs text-muted-foreground border-l-2 border-green-400 pl-3">
                         <span className="font-medium text-foreground">Sua resposta: </span>{av.respostaLoja}
