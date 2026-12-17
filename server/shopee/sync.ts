@@ -838,25 +838,32 @@ export async function syncConversasShopeeChat(shopId: string) {
 }
 
 /**
- * Atualiza UM pedido quando a Shopee empurra um evento de pedido
- * (`order_status_update`): novo status, rastreio e data prevista.
+ * Atualiza UM pedido a partir de um evento em tempo real (push da Shopee):
+ * busca o detalhe só dele e passa pelo mesmo processarPedidoShopee da sync
+ * em lote. Usada pela reação automática em server/_core/shopeeRoutes.ts.
+ * Não mexe em ultimaSincPedidos nem no financeiro — a sync periódica segue
+ * sendo a fonte de verdade e cobre o restante.
  */
-export async function atualizarPedidoShopeePorEvento(
-  shopId: string,
-  evento: { orderSn: string; orderStatus?: number; trackingNumber?: string; estimatedShippingDate?: number },
-) {
+export async function atualizarPedidoShopeePorEvento(shopId: string, orderSn: string) {
   const loja = await getShopeeLojaByShopId(shopId);
-  if (!loja) return;
+  if (!loja) throw new Error("Loja Shopee nao encontrada ou nao conectada");
 
-  const pedido = await getPedidoByNumeroPedido(evento.orderSn);
-  if (!pedido) return;
+  const detailResp = await callShopApi<{
+    response?: { order_list?: OrderDetail[] };
+    error?: string;
+    message?: string;
+  }>("/api/v2/order/get_order_detail", shopId, loja.accessToken, {
+    query: {
+      order_sn_list: orderSn,
+      response_optional_fields: "recipient_address,item_list,total_amount,actual_shipping_fee,buyer_cpf_id,invoice_data,buyer_username,buyer_user_id,package_list,shipping_carrier,checkout_shipping_carrier,fulfillment_type",
+    },
+  });
+  if (detailResp.error) {
+    throw new Error(`Shopee order.get_order_detail: ${detailResp.message ?? detailResp.error}`);
+  }
+  const order = detailResp.response?.order_list?.[0];
+  if (!order) return { encontrado: false as const };
 
-  const atualizacoes: { status?: PedidoStatus; numeroRastreio?: string; dataPrevistaEntrega?: Date } = {};
-  if (evento.orderStatus !== undefined) atualizacoes.status = mapearStatusShopee(evento.orderStatus);
-  if (evento.trackingNumber) atualizacoes.numeroRastreio = evento.trackingNumber;
-  if (evento.estimatedShippingDate !== undefined)
-    atualizacoes.dataPrevistaEntrega = new Date(evento.estimatedShippingDate * 1000);
-  if (Object.keys(atualizacoes).length === 0) return;
-
-  await updatePedidoShopee(pedido.id, atualizacoes);
+  const r = await processarPedidoShopee({ shopId, loja }, order);
+  return { encontrado: true as const, ...r };
 }
