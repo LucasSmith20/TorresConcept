@@ -696,7 +696,7 @@ export const conversasShopee = pgTable("conversas_shopee", {
   compradorUsername: varchar("compradorUsername", { length: 100 }),
   pedidoId: integer("pedidoId"),
   ultimaMensagem: text("ultimaMensagem"),
-  ultimaMensagemEm: timestamp("ultimaMensagemEm"),
+  ultimaMensagemEm: timestamp("ultimaMensagemEm"), /* Marcador da sonda incremental (patch v3): latest_message_id da lista de conversas no momento do ultimo processamento desta conversa. */ ultimaMensagemIdSincronizada: varchar("ultimaMensagemIdSincronizada", { length: 100 }),
   naoLidas: integer("naoLidas").default(0).notNull(),
   statusAtendimento: statusAtendimentoEnum("statusAtendimento").default("aguardando_humano").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
