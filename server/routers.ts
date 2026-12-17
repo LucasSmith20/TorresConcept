@@ -1669,63 +1669,29 @@ const avaliacoesRouter = router({
     return getAvaliacoesStats();
   }),
   sincronizar: protectedProcedure
-    .input(z.object({ shopId: z.string() }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ ctx }) => {
       if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-      const integracao = await getOrCreateIntegracaoShopee(); await registrarLogIntegracao({ integracaoId: integracao.id, evento: `Sincronização de avaliações (loja ${input.shopId})`, status: "sucesso", mensagem: "Sincronização de avaliações iniciada.", registrosProcessados: 0, }); try { const result = await syncAvaliacoesShopee(input.shopId);
+      const integracao = await getOrCreateIntegracaoShopee();
+      try {
+        const result = await syncAvaliacoesShopee();
         await registrarLogIntegracao({
           integracaoId: integracao.id,
-          evento: `Sincronização de avaliações (loja ${input.shopId})`,
+          evento: "Sincronização de avaliações",
           status: "sucesso",
-          mensagem: `${result.novos} avaliação(ões) nova(s) em ${result.paginas} página(s).`,
-          registrosProcessados: result.novos,
+          mensagem: "Sincronização de avaliações iniciada.",
+          registrosProcessados: 0,
         });
         return result;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         await registrarLogIntegracao({
           integracaoId: integracao.id,
-          evento: `Sincronização de avaliações (loja ${input.shopId})`,
+          evento: "Sincronização de avaliações",
           status: "erro",
           mensagem: msg,
           registrosProcessados: 0,
         });
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: msg });
-      }
-    }),
-  sincronizar: protectedProcedure
-    .input(z.object({ shopId: z.string() }))
-    .mutation(async ({ input, ctx }) => {
-      // Responde na hora e roda em segundo plano (waitUntil): a sync de chat
-      // é lenta por natureza (latência da Shopee) e estourava os 60s da
-      // função quando rodava dentro da requisição. O início fica registrado
-      // já (mesmo padrão do Patch B das avaliações) e o resultado é gravado
-      // por executarSincronizacaoAtendimentoEmSegundoPlano.
-      if (sincronizacoesAtendimentoEmAndamento.has(input.shopId)) {
-        return { iniciado: false, jaEmAndamento: true };
-      }
-      sincronizacoesAtendimentoEmAndamento.add(input.shopId);
-      try {
-        const integracao = await getOrCreateIntegracaoShopee();
-        await registrarLogIntegracao({
-          integracaoId: integracao.id,
-          evento: `Sincronização de atendimento (loja ${input.shopId})`,
-          status: "sucesso",
-          mensagem: "Sincronização de atendimento iniciada.",
-          registrosProcessados: 0,
-        });
-        const trabalho = executarSincronizacaoAtendimentoEmSegundoPlano(integracao.id, input.shopId);
-        try {
-          waitUntil(trabalho);
-        } catch {
-          // Fora do ambiente Vercel (dev local), waitUntil pode não estar
-          // disponível: mantém o trabalho rodando em melhor esforço.
-          void trabalho;
-        }
-        return { iniciado: true, jaEmAndamento: false };
-      } catch (err) {
-        sincronizacoesAtendimentoEmAndamento.delete(input.shopId);
-        throw err;
       }
     }),
   responder: protectedProcedure
